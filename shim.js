@@ -18,6 +18,8 @@ function call(fn, ...args){
       if (m === 'SIN_CLAVE') throw { code: 'sin_clave', message: m };
       if (m === 'LIMITE') throw { code: 'rate_limited', message: m };
       if (m === 'PROMPT_GRANDE') throw { code: 'prompt_too_large', message: m };
+      const IA = { SIN_SALDO: 'sin_saldo', CLAVE_INVALIDA: 'clave_invalida', SIN_PERMISO: 'sin_permiso', SIN_MODELO: 'sin_modelo', SATURADO: 'saturado' };
+      if (IA[m]) throw { code: IA[m], message: m };
       throw { code: /^API_/.test(m) ? m.toLowerCase() : 'error', message: m };
     });
 }
@@ -59,6 +61,8 @@ sample.json = async (input, opts) => {
   try { return JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); } catch { throw { code: 'invalid_json', text }; }
 };
 sample.limits = async () => ({ images: false });
+/* Estado de la IA en el servidor (saldo, clave, caídas). Si el servidor es antiguo y no lo conoce, devuelve null. */
+sample.estado = async (forzar) => { try { return await T('estadoIA', !!forzar); } catch (e) { if (e && e.message === 'Función desconocida.') return null; throw e; } };
 
 /* ---------- descargas directas del navegador ---------- */
 const downloads = { async save({ filename, data }){

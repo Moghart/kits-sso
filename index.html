@@ -3,7 +3,7 @@
 <meta name="robots" content="noindex,nofollow">
 <style id="kxHide">body>*:not(#kxLogin){visibility:hidden}</style>
 <script>window.KITSSO_API = "https://script.google.com/macros/s/AKfycbwcSuYYfxo0bbSlAdjBjUzMQgeGX3YmbDp4SG_INcmQHPqI3-2CF9RQIQvne8NVPyyjTQ/exec";</script>
-<script src="shim.js?v=74bae98d"></script>
+<script src="shim.js?v=a34b03f9"></script>
 </head><body>
 <title>Kits SSO</title>
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -77,7 +77,7 @@ label.f{white-space:nowrap}label.f>*{white-space:normal}
 .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:6px 16px;font-size:13px;color:var(--muted)}
 .kv b{color:var(--ink);font-weight:600}
 .note{border-radius:12px;padding:12px 14px;font-size:13px;line-height:1.6}
-.note.w{background:var(--warn-soft);color:var(--warn)}.note.b{background:var(--bad-soft);color:var(--bad)}.note.g{background:var(--ok-soft);color:var(--ok)}
+.note.iaCaida{border:2px solid var(--bad);font-size:14px}.note.iaCaida p{margin:6px 0 0;color:inherit}.note.iaCaida .row{margin-top:8px}.note.w{background:var(--warn-soft);color:var(--warn)}.note.b{background:var(--bad-soft);color:var(--bad)}.note.g{background:var(--ok-soft);color:var(--ok)}
 .note ul{margin:4px 0 0;padding-left:18px}
 .tw{overflow-x:auto;border:1px solid var(--line);border-radius:10px}
 table.t{border-collapse:collapse;width:100%;font-size:12.5px;min-width:900px}
@@ -257,6 +257,8 @@ const rfAmbito = (r, f) => f === 'todos' ? true : f === 'declarados' ? !!r.decla
   if (db) db.collection('aprendizajes').onSnapshot(snap => { APR = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a,b) => (b.creado||'').localeCompare(a.creado||'')); if (S.view === 'aprendizaje') render(); }, () => {});
   if (db) db.collection('kits').onSnapshot(snap => { S.kits = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a,b) => (b.actualizado||'').localeCompare(a.actualizado||'')); if (S.view === 'panel') render(); migrarRC(); }, () => {});
   render();
+  revisarIA();
+  setInterval(() => { if (!document.hidden && !S.busy) revisarIA(); }, 600000);
 })();
 
 const PARTES_GUARDADAS = {};
@@ -320,6 +322,17 @@ function banner(){
   if (S.err) out.push(h('div',{class:'note b', role:'alert', text:S.err}));
   if (S.aviso){ out.push(h('div',{class:'note g', role:'status', text:S.aviso})); S.aviso = null; }
   if (!sample) out.push(h('div',{class:'note w', text:'El servicio de análisis no está disponible ahora. Recarga la página; si sigue, avisa al administrador.'}));
+  const ia = S.ia;
+  if (ia && !ia.ok){
+    const bt = h('button',{class:'btn sm',onclick:async()=>{ bt.disabled = true; bt.textContent = 'Revisando…'; await revisarIA(true); render(); },text:'Revisar de nuevo'});
+    out.push(h('div',{class:'note b iaCaida', role:'alert'},
+      h('strong',{text: MSG_IA(ia.codigo)}),
+      h('p',{class:'sub',text:'Mientras dure, la app no deja analizar actividades ni generar MIPER o procedimientos, y no guarda nada a medias. Lo que ya estaba generado completo se puede seguir revisando y descargando.' + (ia.desde ? ' Detectado el ' + new Date(ia.desde).toLocaleString('es-CL') : '')}),
+      ia.admin ? h('p',{class:'sub',text:'Para el administrador: ' + (ia.texto || ia.codigo) + (ia.detalle ? ' (' + ia.detalle + ')' : '') + (ia.codigo === 'SIN_SALDO' ? ' Recarga créditos en console.anthropic.com → Plans & Billing.' : ' Revisa la clave ANTHROPIC_API_KEY del servidor.') + ' Se te envió un correo con el detalle.'}) : null,
+      h('div',{class:'row'}, bt)));
+  } else if (ia && ia.saldoBajo){
+    out.push(h('div',{class:'note w', role:'status', text: ia.admin && ia.saldo ? 'Queda poco saldo en la API de IA: unos US$ ' + ia.saldo.restante + ' de US$ ' + ia.saldo.cargado + ' (estimado). Recarga en console.anthropic.com antes de que se corte.' : 'Queda poco saldo en el servicio de IA. Si un análisis falla, avisa al administrador antes de seguir.'}));
+  }
   return out;
 }
 
@@ -446,6 +459,24 @@ function nuevaActividad(){
   S.step = 1; go('kit');
 }
 
+/* ---------- estado de la IA: aviso a todos y bloqueo si no funciona ---------- */
+const IA_GRAVE = { sin_saldo:'SIN_SALDO', clave_invalida:'CLAVE_INVALIDA', sin_permiso:'SIN_PERMISO', sin_modelo:'SIN_MODELO', sin_clave:'SIN_CLAVE' };
+const MOTIVO_IA = { SIN_SALDO:'sin saldo en la cuenta del servicio', CLAVE_INVALIDA:'la clave del servicio no es válida', SIN_PERMISO:'el servicio rechazó la clave', SIN_MODELO:'el modelo no está disponible', SIN_CLAVE:'falta configurar la clave del servicio' };
+const MSG_IA = cod => '⚠ El asistente de IA no está disponible en este momento (' + (MOTIVO_IA[cod] || 'sin conexión con el servicio') + '). No sigas generando la MIPER ni el procedimiento, porque podrían quedar incompletos. Avisa al administrador y vuelve a intentarlo más tarde.';
+let IA_T = 0;
+async function revisarIA(forzar){
+  if (!sample || !sample.estado) return S.ia;
+  const antes = JSON.stringify(S.ia || null);
+  try { const e = await sample.estado(forzar); IA_T = Date.now(); if (e) S.ia = e; } catch (e) { /* sin red: se mantiene lo último conocido */ }
+  if (JSON.stringify(S.ia || null) !== antes && !S.busy) render();
+  return S.ia;
+}
+const iaOk = () => !!sample && !(S.ia && !S.ia.ok);
+async function iaLista(){
+  if (Date.now() - IA_T > 120000) await revisarIA();
+  if (S.ia && !S.ia.ok) throw { code: 'ia_caida' };
+}
+
 /* ---------- llamadas a Claude ---------- */
 const RAZONAMIENTO = `⟦S1⟧`;
 
@@ -461,12 +492,18 @@ async function pedir(prompt, etiqueta, tier){
   ctl = new AbortController();
   S.busy = { t: etiqueta, n: 0 }; render();
   try {
+    await iaLista();
     return await sample.json(prompt, { modelTier: tierDe(etiqueta, tier), signal: ctl.signal, onText: ({ text }) => { if (S.busy){ S.busy.n = text.length; const el = document.getElementById('busyN'); if (el) el.textContent = 'Escribiendo… ' + text.length + ' caracteres'; } } });
   } finally { S.busy = null; ctl = null; }
 }
 function errTexto(e){
   const c = e && e.code;
   if (c === 'cancelled') return null;
+  if (IA_GRAVE[c]){ S.ia = Object.assign({}, S.ia || {}, { ok: false, codigo: IA_GRAVE[c], desde: (S.ia && !S.ia.ok && S.ia.desde) || new Date().toISOString() }); IA_T = Date.now(); setTimeout(() => revisarIA(), 0); return null; }  // el aviso grande de arriba lo explica
+  if (c === 'ia_caida') return null;
+  if (c === 'saturado') return 'El servicio de IA está saturado en este momento. No se guardó nada a medias; espera unos minutos y vuelve a intentarlo.';
+  if (c === 'miper_incompleta') return 'La IA no devolvió peligros para todas las tareas (' + (e.tareas||[]).join(', ') + '). No se guardó la MIPER para que no quede incompleta. Vuelve a generarla; si se repite, avisa al administrador.';
+  if (c === 'proc_incompleto') return 'La respuesta de la IA para el procedimiento vino incompleta (' + (e.falta||'faltan secciones') + '). No se guardó para que no quede a medias. Vuelve a redactarlo.';
   if (c === 'not_granted' || c === 'sampling_disabled') return 'Tu sesión venció. Recarga la página y vuelve a entrar.';
   if (c === 'sin_clave') return 'El administrador aún no configura la clave del servicio de análisis.';
   if (c === 'red') return 'Sin conexión con el servidor. Revisa tu internet e intenta de nuevo.';
@@ -567,8 +604,10 @@ async function generarMiper(){
   const k = S.cur; S.err = null;
   const tareas = k.listado.tareas; const filas = []; const efecto = {};
   const resLote = lote => Object.entries(k.respuestas||{}).filter(([q,v]) => v && v.trim() && lote.some(t => new RegExp('^\\s*Tarea\\s+' + t.n + '\\b','i').test(q)));
-  const lotes = []; for (let i = 0; i < tareas.length; i += 3) lotes.push(tareas.slice(i, i+3));
+  let pend = tareas;
   try {
+   for (let intento = 0; intento < 2 && pend.length; intento++){
+    const lotes = []; for (let i = 0; i < pend.length; i += 3) lotes.push(pend.slice(i, i+3));
     for (let li = 0; li < lotes.length; li++){
       const lote = lotes[li];
       const prompt = `${RAZONAMIENTO}${aprendido('miper')}
@@ -582,12 +621,15 @@ ${catalogoTexto()}
 ⟦S9⟧
 
 Responde SOLO con JSON: {"filas":[{"tarea_n":"1","codigo":"(B1)_RF09_Atrapamiento","peligro":"…","P":4,"C":4,"Pr":2,"Cr":4,"val_inh":null,"val_res":null,"medidas":"…","jerarquia":"…"}],"respuestas_aplicadas":[{"pregunta":"…","cambio":"…"}]}${resLote(lote).length ? ' En "respuestas_aplicadas" pon una entrada por cada dato confirmado de estas tareas: "pregunta" es el texto exacto de la pregunta y "cambio" dice en una frase qué fila de la MIPER cambió por esa respuesta (peligro agregado o quitado, código, P×C o medida concreta). Si de verdad no cambia nada, explica por qué en "cambio".' : ''}`;
-      const r = await pedir(prompt, `Evaluando peligros de las tareas ${lote[0].n} a ${lote[lote.length-1].n} (${li+1} de ${lotes.length})`, 'default');
+      const r = await pedir(prompt, `${intento ? 'Completando' : 'Evaluando'} peligros de las tareas ${lote[0].n} a ${lote[lote.length-1].n} (${li+1} de ${lotes.length})`, 'default');
       for (const f of (r && r.filas) || []) filas.push(f);
       for (const x of (r && r.respuestas_aplicadas) || []) if (x && x.pregunta) efecto[String(x.pregunta)] = String(x.cambio||'');
     }
+    pend = tareas.filter(t => !filas.some(f => String(f.tarea_n) === String(t.n)));
+   }
+   if (pend.length) throw { code: 'miper_incompleta', tareas: pend.map(t => t.n) };
   } catch (e) { S.err = errTexto(e); render(); return; }
-  k.miper = construirMiper(filas); sincronizarRF(k); k.efectoRespuestas = efecto; S.step = 3; S.tab = 'miper';
+  k.miper = construirMiper(filas); sincronizarRF(k); k.efectoRespuestas = efecto; k.miperIA = { completa: true, fecha: new Date().toISOString() }; S.step = 3; S.tab = 'miper';
   await guardar(); render();
 }
 function construirMiper(filas){
@@ -659,7 +701,10 @@ Responde SOLO con JSON:
 ⟦S10⟧${(D.rfmeta.ecf||[]).map((e,i)=>'ECF '+(i+1)+' '+e).join(', ')}⟦S11⟧`;
   try {
     const r = await pedir(prompt, 'Redactando el procedimiento', 'default');
-    k.proc = armarProc(r || {}, rfs); S.tab = 'proc';
+    const faltaRF = rfs.filter(c => !((r && r.rf) || {})[c]);
+    if (!r || !String(r.objetivo||'').trim()) throw { code: 'proc_incompleto', falta: 'sin objetivo' };
+    if (faltaRF.length) throw { code: 'proc_incompleto', falta: 'sin medidas para ' + faltaRF.join(', ') };
+    k.proc = armarProc(r, rfs); k.proc.iaCompleto = true; S.tab = 'proc';
     await guardar();
   } catch (e) { S.err = errTexto(e); }
   render();
@@ -707,12 +752,12 @@ function paso1(){
     h('p',{class:'sub',text:'Mientras más concreto (equipos, qué se bloquea, cómo se mueve la carga, qué se desarma o se suelda), mejor sale el listado. El texto de ejemplo se puede borrar.'}),
     h('div',{class:'grid2'}, campo('Nombre de la actividad','titulo'), campo('Código (correlativo)','codigo',{ph:'VELTB-P-CRT208-MM-0000'}), campo('Equipo o TAG','equipo'), campo('Área','area'), campo('Dotación estimada','dotacion',{ph:'Ej: 6'})),
     campo('Descripción','desc',{area:true}),
-    h('div',{class:'row',style:'justify-content:flex-end'}, h('button',{class:'btn pri',disabled:!sample||!!S.busy,onclick:()=>{ if(!S.cur.desc.trim()){S.err='Escribe la descripción de la actividad.';render();return;} const rep=codigoRepetido(S.cur); if(rep){S.err='El código '+S.cur.codigo+' ya lo usa el kit "'+(rep.titulo||'sin título')+'". Cámbialo o usa '+siguienteCodigo(S.cur.codigo.replace(/\d+$/,''))+'.';render();return;} analizar(); },text:'Analizar actividad'}))));
+    h('div',{class:'row',style:'justify-content:flex-end'}, h('button',{class:'btn pri',disabled:!iaOk()||!!S.busy,onclick:()=>{ if(!S.cur.desc.trim()){S.err='Escribe la descripción de la actividad.';render();return;} const rep=codigoRepetido(S.cur); if(rep){S.err='El código '+S.cur.codigo+' ya lo usa el kit "'+(rep.titulo||'sin título')+'". Cámbialo o usa '+siguienteCodigo(S.cur.codigo.replace(/\d+$/,''))+'.';render();return;} analizar(); },text:'Analizar actividad'}))));
 }
 function paso2(){
   const k = S.cur, L = k.listado;
   const rfs = [...new Set(L.tareas.flatMap(t=>t.rf))].sort();
-  if (k.desdeMapa && !L.tareas.some(t => (t.energias||[]).length)) $main.append(h('div',{class:'card',style:'border:2px solid var(--accent)'}, h('div',{class:'eyebrow',text:'Cargado desde el mapa de procesos'}), h('h2',{text:L.tareas.length + ' tareas del mapa, sin analizar todavía'}), h('p',{class:'sub',text:'Las tareas quedan tal como están en el mapa. El análisis agrega energía, línea de fuego, RF, control principal y "¿y si falla?" a cada una, y avisa si falta un paso crítico.'}), h('div',{class:'row',style:'justify-content:flex-end'}, h('button',{class:'btn pri',disabled:!sample||!!S.busy,onclick:analizar,text:'Analizar tareas del mapa'}))));
+  if (k.desdeMapa && !L.tareas.some(t => (t.energias||[]).length)) $main.append(h('div',{class:'card',style:'border:2px solid var(--accent)'}, h('div',{class:'eyebrow',text:'Cargado desde el mapa de procesos'}), h('h2',{text:L.tareas.length + ' tareas del mapa, sin analizar todavía'}), h('p',{class:'sub',text:'Las tareas quedan tal como están en el mapa. El análisis agrega energía, línea de fuego, RF, control principal y "¿y si falla?" a cada una, y avisa si falta un paso crítico.'}), h('div',{class:'row',style:'justify-content:flex-end'}, h('button',{class:'btn pri',disabled:!iaOk()||!!S.busy,onclick:analizar,text:'Analizar tareas del mapa'}))));
   $main.append(h('div',{class:'card'},
     h('div',{class:'row between'}, h('div',{}, h('div',{class:'eyebrow',text:'Listado para visto bueno'}), h('h2',{text:L.tareas.length+' tareas · '+rfs.length+' riesgos de fatalidad'})),
       h('div',{class:'row'}, ...rfs.map(r=>h('span',{class:'chip',title:RF_NOMBRES[r]||'',text:r})))),
@@ -735,7 +780,7 @@ function paso2(){
         : h('div',{class:'row',style:'gap:6px'}, h('span',{class:'sub',text:'¿Sirve para la MIPER?'}), h('button',{class:'btn sm',type:'button',onclick:()=>evalQ(true),text:'Sí, es válida'}), h('button',{class:'btn sm',type:'button',onclick:()=>{ q._descartando = true; render(); },text:'No sirve'}));
       qs.append(h('div',{class:'q'}, h('div',{class:'row between'}, h('label',{for:id,style:'font-weight:600',text:q.pregunta}), evalRow), h('div',{class:'sub',text:q.por_que}), ops, inp)); });
     $main.append(h('div',{class:'card'}, h('h2',{text:'Preguntas que cambian el riesgo'}), h('p',{class:'sub',text:'Son opcionales. Si no sabes una, déjala en blanco y da el visto bueno. Si una pregunta no sirve para la MIPER, márcala: la app aprende qué preguntar y qué no.'}), qs,
-      h('div',{class:'row',style:'justify-content:flex-end'}, h('button',{class:'btn',disabled:!sample||!!S.busy,onclick:actualizarConRespuestas,text:'Actualizar listado con mis respuestas'}))));
+      h('div',{class:'row',style:'justify-content:flex-end'}, h('button',{class:'btn',disabled:!iaOk()||!!S.busy,onclick:actualizarConRespuestas,text:'Actualizar listado con mis respuestas'}))));
   }
   const lista = h('div',{class:'card'});
   L.tareas.forEach((t,i)=>{
@@ -756,12 +801,14 @@ function paso2(){
   /* lista 'Antes de firmar falta' eliminada a pedido del usuario */
   $main.append(h('div',{class:'row',style:'justify-content:space-between'},
     h('button',{class:'btn',onclick:()=>{S.step=1;render();},text:'Volver a la descripción'}),
-    h('button',{class:'btn pri',disabled:!sample||!!S.busy,onclick:async()=>{ k.aprobado=true; await guardar(); generarMiper();},text:'Visto bueno: generar MIPER'})));
+    h('button',{class:'btn pri',disabled:!iaOk()||!!S.busy,onclick:async()=>{ k.aprobado=true; await guardar(); generarMiper();},text:'Visto bueno: generar MIPER'})));
 }
 function paso3(){
   const k = S.cur;
-  if (!k.miper){ $main.append(h('div',{class:'card'}, h('p',{text:'La MIPER todavía no se genera.'}), h('button',{class:'btn pri',disabled:!sample||!!S.busy,onclick:generarMiper,text:'Generar MIPER'}))); return; }
+  if (!k.miper){ $main.append(h('div',{class:'card'}, h('p',{text:'La MIPER todavía no se genera.'}), h('button',{class:'btn pri',disabled:!iaOk()||!!S.busy,onclick:generarMiper,text:'Generar MIPER'}))); return; }
   const A = alertas();
+  const inc = miperIncompleta(k);
+  if (inc) $main.append(h('div',{class:'note b iaCaida',role:'alert',text:'⚠ Esta MIPER quedó incompleta: las tareas ' + inc.join(', ') + ' no tienen peligros evaluados. No se puede descargar hasta regenerarla' + (iaOk() ? '.' : ' cuando el asistente de IA vuelva a funcionar.')}));
   const tabs = h('div',{class:'tabs',role:'tablist'}, ...[...(k.revisionExt ? [['hall','Hallazgos (' + k.revisionExt.hallazgos.filter(x => x.estado === 'pendiente').length + ' pendientes)']] : []),['miper','MIPER SIGO-F-006'],['proc','Procedimiento'],['mapa','Mapa de procesos'],['traz','Trazabilidad'],['rev','Revisión ('+A.length+')']].map(([v,l])=>h('button',{role:'tab','aria-selected':S.tab===v?'true':'false',onclick:()=>{S.tab=v;render();},text:l})));
   const acciones = h('div',{class:'row'},
     k.revisado ? null : h('button',{class:'btn sm',onclick:()=>{S.step=2;render();},text:'Volver al listado'}),
@@ -920,7 +967,7 @@ function cajaRevision(){
 }
 function vistaProc(){
   const k = S.cur, p = k.proc;
-  if (!p) return h('div',{class:'qs'}, h('p',{class:'sub',text:'El procedimiento usa los mismos pasos del listado y los controles críticos del catálogo del área.'}), h('div',{}, h('button',{class:'btn pri',disabled:!sample||!!S.busy,onclick:generarProc,text:'Generar procedimiento'})));
+  if (!p) return h('div',{class:'qs'}, h('p',{class:'sub',text:'El procedimiento usa los mismos pasos del listado y los controles críticos del catálogo del área.'}), h('div',{}, h('button',{class:'btn pri',disabled:!iaOk()||!!S.busy,onclick:generarProc,text:'Generar procedimiento'})));
   const d = h('div',{class:'doc'});
   d.append(h('h3',{text:'1. Objetivo'}), h('p',{text:p.objetivo||D.base.objetivo}));
   d.append(h('h3',{text:'5.4 Paso a paso'}), h('ol',{}, ...p.pasos.map(x=>h('li',{text:x.t}))));
@@ -931,7 +978,7 @@ function vistaProc(){
     d.append(h('ul',{}, ...r.medidas.map(m=>h('li',{text:m})), ...r.preventivos.map(c=>h('li',{}, h('b',{text:c.cod+': '+c.nombre}), c.erosion&&c.erosion.length?h('div',{class:'ero',text:'Erosión: '+c.erosion.slice(0,3).join(' · ')+(c.erosion.length>3?' …':'')}):null)), ...r.mitigadores.map(c=>h('li',{}, h('b',{text:c.cod+': '+c.nombre})))));
   }
   d.append(h('h3',{text:'Anexo E.C.F'}), h('p',{text:p.ecf.join(' · ')||'—'}));
-  return h('div',{}, h('div',{class:'row between'}, h('p',{class:'sub',text:'Vista resumida. La descarga incluye todas las secciones del formato VELTB.'}), h('button',{class:'btn sm',disabled:!sample||!!S.busy,onclick:generarProc,text:'Volver a redactar'})), d);
+  return h('div',{}, h('div',{class:'row between'}, h('p',{class:'sub',text:'Vista resumida. La descarga incluye todas las secciones del formato VELTB.'}), h('button',{class:'btn sm',disabled:!iaOk()||!!S.busy,onclick:generarProc,text:'Volver a redactar'})), d);
 }
 
 /* ---------- ficha de datos de terreno ---------- */
@@ -1122,7 +1169,7 @@ Máximo 12 hallazgos, los más graves primero. Español de Chile, frases cortas.
 async function pedirRev(prompt, etiqueta){
   if (!sample) throw { code: 'unavailable' };
   ctl = new AbortController(); S.busy = { t: etiqueta, n: 0 }; render();
-  try { return await sample.json(prompt, { modelTier: 'default', signal: ctl.signal, onText: ({ text }) => { const el = document.getElementById('busyN'); if (el) el.textContent = 'Escribiendo… ' + text.length + ' caracteres'; } }); }
+  try { await iaLista(); return await sample.json(prompt, { modelTier: 'default', signal: ctl.signal, onText: ({ text }) => { const el = document.getElementById('busyN'); if (el) el.textContent = 'Escribiendo… ' + text.length + ' caracteres'; } }); }
   finally { S.busy = null; ctl = null; }
 }
 function limpiarHallazgo(x, doc){
@@ -1506,8 +1553,19 @@ function mapaDesdeKit(k){
   for (const t of (k.listado && k.listado.tareas) || []) filas.push([t.cod_mapa || t.n, t.tarea, t.rnr || '', (t.cargos||[]).join(', '), k.area || k.equipo || '', Number(t.dotacion)||'']);
   return window.armarXlsx([{ nombre: 'Mapa', filas, anchos: [8,70,7,30,24,12] }]);
 }
+/* Una MIPER generada en la app con tareas sin peligros propios quedó a medias (IA caída o respuesta cortada): no se descarga. */
+function miperIncompleta(k){
+  if (!k || !k.miper || k.revisado || !k.listado) return null;
+  const sin = k.listado.tareas.filter(t => !k.miper.some(f => String(f.tarea_n) === String(t.n) && !f.entorno)).map(t => t.n);
+  return sin.length ? sin : null;
+}
+function bloqueoDescarga(k){
+  const sin = miperIncompleta(k); if (!sin) return false;
+  S.err = 'No se puede descargar: la MIPER está incompleta (tareas ' + sin.join(', ') + ' sin peligros evaluados). ' + (iaOk() ? 'Vuelve a generar la MIPER.' : 'Espera a que el asistente de IA vuelva a funcionar y regenera la MIPER.');
+  render(); return true;
+}
 async function bajarKitCompleto(){
-  const k = S.cur; S.err = null; COLECTOR = [];
+  const k = S.cur; S.err = null; if (bloqueoDescarga(k)) return; COLECTOR = [];
   try {
     if (!k.mapaB64 && S.mapa && S.mapa.b64 && S.mapa.archivo === k.mapaArchivo){ k.mapaB64 = S.mapa.b64; guardar(); }
     if (k.mapaB64) COLECTOR.push([nombreBase() + '_mapa_SIGO-F-011.xlsx', deB64(k.mapaB64)]);
@@ -1524,7 +1582,7 @@ async function bajarKitCompleto(){
   await guardarArchivo(nombreBase() + '_kit_completo.zip', zip(files, 'application/zip'));
 }
 function bajarMiper(){
-  const k = S.cur;
+  const k = S.cur; if (bloqueoDescarga(k)) return;
   if (!window.XLSX){ S.err = 'No cargó el generador de Excel. Recarga la página e inténtalo de nuevo; el kit queda guardado.'; render(); return; }
   const cab = [
     ['MATRIZ DE IDENTIFICACIÓN DE PELIGROS Y EVALUACIÓN DE RIESGOS · SIGO-F-006 v7'],
@@ -1581,7 +1639,7 @@ function bajarTraz(){
   guardarArchivo(nombreBase() + '_trazabilidad.xlsx', blob);
 }
 async function bajarMiperOficial(){
-  const k = S.cur; S.err = null;
+  const k = S.cur; S.err = null; if (!COLECTOR && bloqueoDescarga(k)) return;
   if (!window.armarMiperOficial || !window.DecompressionStream){ S.err = 'Este navegador no puede armar la MIPER oficial. Usa Chrome o Edge actualizados.'; render(); return; }
   const F = firmasKit(k); const c = contratoBase(); const dot = c.dotacion || {};
   const pr = k.proceso ? k.proceso.charAt(0) + k.proceso.slice(1).toLowerCase() : /-MM-/.test(k.codigo||'') ? 'Mantenimiento Mecánico' : /-MH-/.test(k.codigo||'') ? 'Mantenimiento Hidráulico' : /-ME-|-MEL-/.test(k.codigo||'') ? 'Mantenimiento Eléctrico' : 'Mantenimiento';

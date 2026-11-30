@@ -1522,6 +1522,7 @@ async function bajarKitCompleto(){
   for (const [n, d] of lista) files.push([n, d instanceof Blob ? new Uint8Array(await d.arrayBuffer()) : d]);
   S.busy = null; render();
   await guardarArchivo(nombreBase() + '_kit_completo.zip', zip(files, 'application/zip'));
+  if (!k.proc){ S.aviso = 'El zip no trae el procedimiento porque este kit aún no lo tiene. Abre la pestaña Procedimiento, pulsa "Generar procedimiento" y vuelve a descargar el kit completo.'; render(); }
 }
 function bajarMiper(){
   const k = S.cur;

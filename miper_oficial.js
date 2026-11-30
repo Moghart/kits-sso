@@ -4,7 +4,7 @@
 'use strict';
 async function cargarPlantilla(){
   if (!window.PLANTILLA_MIPER){
-    await new Promise((ok, ko) => { const s = document.createElement('script'); s.src = 'plantilla_miper.js?v=803afbd9'; s.onload = ok; s.onerror = () => ko(new Error('plantilla')); document.head.appendChild(s); });
+    await new Promise((ok, ko) => { const s = document.createElement('script'); s.src = 'plantilla_miper.js?v=1783fa86'; s.onload = ok; s.onerror = () => ko(new Error('plantilla')); document.head.appendChild(s); });
   }
   const bin = atob(window.PLANTILLA_MIPER); const u = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
@@ -57,6 +57,7 @@ window.kxTextoVRE = t => { const x = nz(t); if (!x) return ''; const i = VRE_OF.
 window.kxNivelNS = t => { const i = VRE_OF.indexOf(window.kxTextoVRE(t)); return i >= 0 ? NIV_OF[i] : ''; };
 const nivelValido = (n, txt, cod) => { const calc = window.kxNivelContrato ? window.kxNivelContrato(cod, txt) : window.kxNivelNS(txt); const v = String(n||'').trim(); if (!v) return calc; if (/^(TOLERABLE|MODERADO|IMPORTANTE|INTOLERABLE)$/i.test(v) && calc) return calc; return v; };
 function celdasFila(f){
+  if (window.kxFilaSinRC) f = window.kxFilaSinRC({ ...f });
   const d = { I: f.peligro, J: f.cat, K: f.codigo, P: limpiarMedidas(f.medidas, f.codigo), Q: jerOficial(f.jerarquia), V: f.resp || 'ADC / SUPERVISIÓN' };
   if (f.P && f.C){ Object.assign(d, { L: f.P, M: f.C, N: f.vep, O: f.niv }); }
   else { const t = window.kxTextoVRE(f.vep); Object.assign(d, { L: 'NA', M: 'NA', N: t, O: nivelValido(f.niv, t, f.codigo) }); }
@@ -81,6 +82,7 @@ window.armarMiperOficial = async function(k, meta, transversales){
   for (const m of s8.slice(i0, i1).matchAll(/<row [^>]*?(?:\/>|>[\s\S]*?<\/row>)/g)) rows[Number(/<row r="(\d+)"/.exec(m[0])[1])] = m[0];
   const cells = rx => [...rx.matchAll(/<c r="([A-Z]+)\d+"([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)].map(m => [m[1], m[2], m[3]]);
 
+  if (window.kxSinRC){ meta = { ...meta }; for (const c of ['proceso','actividad','hoja','area']) if (typeof meta[c] === 'string') meta[c] = window.kxSinRC(meta[c]); transversales = transversales.map(h => { const o = { ...h }; for (const c of Object.keys(o)) if (typeof o[c] === 'string') o[c] = window.kxSinRC(o[c]); return o; }); }
   const data = []; const merges = []; let r = 10;
   const t0 = r;
   transversales.forEach((h, i) => { const d = { ...h }; if (i === 0) Object.assign(d, { D: 'Riesgos transversales', E: 'Todas las actividades', F: 'Todas las tareas', G: 'Todos los puestos de trabajo', H: meta.nper }); data.push([r, d]); r++; });

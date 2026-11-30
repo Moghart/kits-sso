@@ -185,8 +185,8 @@ table.t td.c{text-align:center;font-variant-numeric:tabular-nums}
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="data.js?v=4bc65fe4"></script>
-<script src="miper_oficial.js?v=5cbd3520"></script>
+<script src="data.js?v=b2018fe8"></script>
+<script src="miper_oficial.js?v=27c803c0"></script>
 <script src="mapa.js?v=66bc4c2e"></script>
 <script src="traz.js?v=b4ac1666"></script>
 <script src="revisar.js?v=a7a576a8"></script>
@@ -405,10 +405,30 @@ async function cargarPartes(k){
   await Promise.all(Object.entries(k._partes).map(async ([parte, n]) => {
     const ds = await Promise.all(Array.from({ length: n }, (_, i) => db.doc('kitpartes/' + k.id + '__' + parte + '__' + i).get()));
     const txt = ds.map(d => (d.exists && d.data().s) || '').join('');
-    try { k[parte] = JSON.parse(txt.replace(/(?<![A-Za-z])RC(\d\d)/g, 'RF$1')); if (!/(?<![A-Za-z])RC\d\d/.test(txt)) PARTES_GUARDADAS[k.id + '__' + parte] = JSON.stringify(k[parte]); } catch { k[parte] = null; }
+    try { k[parte] = JSON.parse(txt); if (!TIENE_RC.test(txt)) PARTES_GUARDADAS[k.id + '__' + parte] = JSON.stringify(k[parte]); } catch { k[parte] = null; }
   }));
-  delete k._partes; delete k._mcodigos; return k;
+  delete k._partes; delete k._mcodigos; migrarRC(k); return k;
 }
+/* Los RC (riesgos críticos) están obsoletos: todo texto con "RC nn" pasa a su RF del mismo número.
+   Las filas de entorno guardadas con el texto antiguo (p. ej. "RC 22 Pérdida de control de estructuras…") se reemplazan por el texto RF vigente de data.js. */
+const TIENE_RC = /(?<![A-Za-z])RC[ _-]?\d/;
+function sinRC(t){
+  if (typeof t !== 'string' || !TIENE_RC.test(t)) return t;
+  return t.replace(/(^|\n)([ \t•·-]*)RC[ _-]?(\d{1,2})(?!\d)[^\n]*/g, (m, a, b, n) => { const nn = n.padStart(2,'0'); const r = D.rfcat['RF' + nn]; return a + b + 'RF ' + nn + (r ? ' – ' + (r.titulo || r.nombre) : ''); })
+    .replace(/(?<![A-Za-z])RC[ _-]?(\d{1,2})(?!\d)/g, (m, n) => 'RF' + n.padStart(2,'0'));
+}
+function filaSinRC(f){
+  if (!f || typeof f !== 'object') return f;
+  if (typeof f.codigo === 'string') f.codigo = f.codigo.replace(/_RC(\d\d)/, '_RF$1');
+  if (TIENE_RC.test(f.medidas || '')){ const e = D.entorno.find(e => e.codigo === f.codigo && !TIENE_RC.test(e.medidas || '')); f.medidas = e ? e.medidas : sinRC(f.medidas); }
+  return f;
+}
+function migrarRC(k){
+  (k.miper || []).forEach(filaSinRC);
+  (function w(o){ if (!o || typeof o !== 'object') return; for (const key of Object.keys(o)){ const v = o[key]; if (typeof v === 'string') o[key] = sinRC(v); else if (v && typeof v === 'object') w(v); } })(k);
+  return k;
+}
+window.kxSinRC = sinRC; window.kxFilaSinRC = filaSinRC; window.kxMigrarRC = migrarRC;
 async function abrir(k){
   if (S.abriendo) return; S.abriendo = k.id; render();
   try { S.cur = await cargarPartes(JSON.parse(JSON.stringify(k))); }
@@ -585,7 +605,7 @@ function construirMiper(filas){
 function fila(t, codigo, peligro, P, C, Pr, Cr, vi, vr, medidas, jer, entorno, resp){
   codigo = String(codigo||'').replace(/_RC(\d\d)/,'_RF$1');
   const cat = (D.catalogo.find(c=>c.cod===codigo)||{}).cat || '';
-  const r = { tarea_n: t.n, tarea: t.tarea, cargo: (t.cargos||[]).join(' / '), dotacion: t.dotacion, codigo: String(codigo||''), cat, peligro: String(peligro||''), medidas: String(medidas||''), jerarquia: String(jer||''), resp: resp || 'ADC / SUPERVISION', entorno: !!entorno };
+  const r = { tarea_n: t.n, tarea: t.tarea, cargo: (t.cargos||[]).join(' / '), dotacion: t.dotacion, codigo: String(codigo||''), cat, peligro: sinRC(String(peligro||'')), medidas: sinRC(String(medidas||'')), jerarquia: String(jer||''), resp: resp || 'ADC / SUPERVISION', entorno: !!entorno };
   P=num(P); C=num(C); Pr=num(Pr); Cr=num(Cr);
   // Higiene / músculo-esquelético: texto oficial completo y nivel (si la IA lo deja vacío se calcula con la tabla NIVELES del formato)
   const ns = v => { const [a,b] = String(v||'|').split('|'); const t = window.kxTextoVRE(a); const n = String(b||'').trim(); return [t, n && !/^(TOLERABLE|MODERADO|IMPORTANTE|INTOLERABLE|null|undefined)$/i.test(n) ? n : nivelContrato(codigo, t)]; };
@@ -1346,6 +1366,7 @@ const esRF = cod => /_R[CF]\d\d(_|$)/.test(cod);
 function aplicarNF(){
   const ent = NF_BASE.entorno.map(e => { const o = NF[nfId(e.codigo)]; return o && o.tipo === 'entorno' ? { ...e, ...o.datos, _editado: o } : { ...e }; });
   for (const o of Object.values(NF)) if (o.tipo === 'entorno' && o.nuevo && !ent.some(e => e.codigo === o.codigo)) ent.push({ ...o.datos, codigo: o.codigo, _editado: o });
+  ent.forEach(e => { if (TIENE_RC.test(e.medidas || '')){ const b = NF_BASE.entorno.find(x => x.codigo === e.codigo); e.medidas = b && !TIENE_RC.test(b.medidas) ? b.medidas : sinRC(e.medidas); } });
   ENT_TODOS = ent;
   D.entorno.length = 0; D.entorno.push(...ent.filter(e => e.activo !== false));
   for (const c of D.catalogo){ const b = NF_BASE.catalogo.find(x => x.cod === c.cod); const o = NF[nfId(c.cod) + '_cat'];
@@ -1683,7 +1704,7 @@ function bajarProc(){
   const drels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdS" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rIdT" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/><Relationship Id="rIdH" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/><Relationship Id="rIdF" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>${IMGS.map(([n,I])=>`<Relationship Id="rIdI_${n}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${n}.${I.ext}"/>`).join('')}</Relationships>`;
   const hrels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdL" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.jpg"/></Relationships>`;
   const logoBytes = Uint8Array.from(atob(D.logo), c=>c.charCodeAt(0));
-  const blob = zip([['[Content_Types].xml',ct],['_rels/.rels',rels],['word/document.xml',docXml],['word/_rels/document.xml.rels',drels],['word/styles.xml',styles],['word/settings.xml',settings],['word/header1.xml',hdr],['word/footer1.xml',ftr],['word/_rels/header1.xml.rels',hrels],['word/media/logo.jpg',logoBytes], ...IMGS.map(([n,I])=>['word/media/'+n+'.'+I.ext, Uint8Array.from(atob(I.b64), c=>c.charCodeAt(0))])]);
+  const blob = zip([['[Content_Types].xml',ct],['_rels/.rels',rels],['word/document.xml',sinRC(docXml)],['word/_rels/document.xml.rels',drels],['word/styles.xml',styles],['word/settings.xml',settings],['word/header1.xml',sinRC(hdr)],['word/footer1.xml',ftr],['word/_rels/header1.xml.rels',hrels],['word/media/logo.jpg',logoBytes], ...IMGS.map(([n,I])=>['word/media/'+n+'.'+I.ext, Uint8Array.from(atob(I.b64), c=>c.charCodeAt(0))])]);
   guardarArchivo(nombreBase()+'_procedimiento.docx', blob);
 }
 render();

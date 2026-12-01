@@ -58,7 +58,7 @@ window.kxNivelNS = t => { const i = VRE_OF.indexOf(window.kxTextoVRE(t)); return
 const nivelValido = (n, txt, cod) => { const calc = window.kxNivelContrato ? window.kxNivelContrato(cod, txt) : window.kxNivelNS(txt); const v = String(n||'').trim(); if (!v) return calc; if (/^(TOLERABLE|MODERADO|IMPORTANTE|INTOLERABLE)$/i.test(v) && calc) return calc; return v; };
 function celdasFila(f){
   if (window.kxFilaSinRC) f = window.kxFilaSinRC({ ...f });
-  const d = { I: f.peligro, J: f.cat, K: f.codigo, P: limpiarMedidas(f.medidas, f.codigo), Q: jerOficial(f.jerarquia), V: f.resp || 'ADC / SUPERVISIÓN' };
+  const d = { I: f.peligro, J: f.cat, K: f.codigo, P: limpiarMedidas(f.medidas, f.codigo), Q: jerOficial(f.jerarquia), V: f.resp && !/^ADC\s*\/\s*SUPERVISI[OÓ]N$/i.test(f.resp) ? f.resp : 'ADC/JEFE DE OPERACIONES/SUPERVISION' };
   if (f.P && f.C){ Object.assign(d, { L: f.P, M: f.C, N: f.vep, O: f.niv }); }
   else { const t = window.kxTextoVRE(f.vep); Object.assign(d, { L: 'NA', M: 'NA', N: t, O: nivelValido(f.niv, t, f.codigo) }); }
   if (f.Pr && f.Cr){ Object.assign(d, { R: f.Pr, S: f.Cr, T: f.vepr, U: f.nivr }); }

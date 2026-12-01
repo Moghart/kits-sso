@@ -91,7 +91,7 @@ window.leerProcDoc = async function(buf, nombre){
 const RC = cod => { const m = String(cod||'').match(/_R[CF](\d\d)(_|$)/); return m ? 'RF' + m[1] : null; };
 window.revisionAutomatica = function(M, PR, MAPA, D){
   const H = []; const add = (prioridad, doc, ubic, problema, porque, como, fuente, extra) => H.push({ prioridad, doc, ubic, problema, porque, como, fuente, ...(extra||{}) });
-  const CODES = D.catalogo.map(c => c.cod); const ENT = D.entorno.map(e => e.codigo);
+  const CODES = D.catalogo.map(c => c.cod); const ENT = D.entorno.map(e => e.codigo).filter(c => !/^\((P1|P5)\)/.test(c)); // ruido y RUV solo donde aplican: no se exigen en todas las tareas
   const tareas = [...new Map(M.filas.map(f => [f.tn, f])).values()];
   if (M.trans.length) add('FORMA','MIPER','bloque de riesgos transversales (' + M.trans.length + ' filas)', 'La MIPER trae filas transversales (psicosocial, emergencias, personas sensibles) al inicio.', 'La MIPER guía del área (kit MH-0001) parte directo con las tareas y no lleva ese bloque.', 'Quitar el bloque transversal; la MIPER corregida ya sale sin él. Si el área decide mantenerlo, rechaza este hallazgo.', 'MH-0001', { cambio: { tipo: 'transversales' } });
   const fueraLista = M.filas.filter(f => !CODES.includes(f.cod) && !CODES.some(c => c.split('_')[0] === String(f.cod).split('_')[0]));

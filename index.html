@@ -185,11 +185,11 @@ table.t td.c{text-align:center;font-variant-numeric:tabular-nums}
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="data.js?v=b2018fe8"></script>
-<script src="miper_oficial.js?v=27c803c0"></script>
+<script src="data.js?v=dfbf73c5"></script>
+<script src="miper_oficial.js?v=ae759bb3"></script>
 <script src="mapa.js?v=66bc4c2e"></script>
 <script src="traz.js?v=b4ac1666"></script>
-<script src="revisar.js?v=a7a576a8"></script>
+<script src="revisar.js?v=b9e72a6c"></script>
 <script src="mapa_oficial.js?v=ac8a6ca9"></script>
 <script src="imagenes_proc.js?v=e7f5d425"></script>
 <script>
@@ -602,7 +602,7 @@ function catalogoTexto(){
 }
 async function generarMiper(){
   const k = S.cur; S.err = null;
-  const tareas = k.listado.tareas; const filas = []; const efecto = {};
+  const tareas = k.listado.tareas; const filas = []; const efecto = {}; const entT = {};
   const resLote = lote => Object.entries(k.respuestas||{}).filter(([q,v]) => v && v.trim() && lote.some(t => new RegExp('^\\s*Tarea\\s+' + t.n + '\\b','i').test(q)));
   let pend = tareas;
   try {
@@ -620,16 +620,17 @@ ${catalogoTexto()}
 
 ⟦S9⟧
 
-Responde SOLO con JSON: {"filas":[{"tarea_n":"1","codigo":"(B1)_RF09_Atrapamiento","peligro":"…","P":4,"C":4,"Pr":2,"Cr":4,"val_inh":null,"val_res":null,"medidas":"…","jerarquia":"…"}],"respuestas_aplicadas":[{"pregunta":"…","cambio":"…"}]}${resLote(lote).length ? ' En "respuestas_aplicadas" pon una entrada por cada dato confirmado de estas tareas: "pregunta" es el texto exacto de la pregunta y "cambio" dice en una frase qué fila de la MIPER cambió por esa respuesta (peligro agregado o quitado, código, P×C o medida concreta). Si de verdad no cambia nada, explica por qué en "cambio".' : ''}`;
+Responde SOLO con JSON: {"filas":[{"tarea_n":"1","codigo":"(B1)_RF09_Atrapamiento","peligro":"…","P":4,"C":4,"Pr":2,"Cr":4,"val_inh":null,"val_res":null,"medidas":"…","jerarquia":"…"}],"respuestas_aplicadas":[{"pregunta":"…","cambio":"…"}],"entorno":[{"tarea_n":"1","ruido":false,"sol":true}]} En "entorno" pon una entrada por tarea: "ruido" es true solo si en la tarea o junto a ella hay una fuente de ruido (herramientas eléctricas o neumáticas, esmeril, golpes con martillo, compresor, corte o soldadura, equipos o planta en operación); "sol" es true si la tarea se hace al aire libre con exposición al sol y false si se hace en sala eléctrica, subestación, taller, recinto techado o dentro de un equipo.${resLote(lote).length ? ' En "respuestas_aplicadas" pon una entrada por cada dato confirmado de estas tareas: "pregunta" es el texto exacto de la pregunta y "cambio" dice en una frase qué fila de la MIPER cambió por esa respuesta (peligro agregado o quitado, código, P×C o medida concreta). Si de verdad no cambia nada, explica por qué en "cambio".' : ''}`;
       const r = await pedir(prompt, `${intento ? 'Completando' : 'Evaluando'} peligros de las tareas ${lote[0].n} a ${lote[lote.length-1].n} (${li+1} de ${lotes.length})`, 'default');
       for (const f of (r && r.filas) || []) filas.push(f);
       for (const x of (r && r.respuestas_aplicadas) || []) if (x && x.pregunta) efecto[String(x.pregunta)] = String(x.cambio||'');
+      for (const x of (r && r.entorno) || []) if (x && x.tarea_n != null) entT[String(x.tarea_n)] = { ruido: x.ruido !== false, sol: x.sol !== false };
     }
     pend = tareas.filter(t => !filas.some(f => String(f.tarea_n) === String(t.n)));
    }
    if (pend.length) throw { code: 'miper_incompleta', tareas: pend.map(t => t.n) };
   } catch (e) { S.err = errTexto(e); render(); return; }
-  k.miper = construirMiper(filas); sincronizarRF(k); k.efectoRespuestas = efecto; k.miperIA = { completa: true, fecha: new Date().toISOString() }; S.step = 3; S.tab = 'miper';
+  k.entornoTarea = entT; k.miper = construirMiper(filas); sincronizarRF(k); k.efectoRespuestas = efecto; k.miperIA = { completa: true, fecha: new Date().toISOString() }; S.step = 3; S.tab = 'miper';
   await guardar(); render();
 }
 function construirMiper(filas){
@@ -638,16 +639,30 @@ function construirMiper(filas){
     const propias = filas.filter(f => String(f.tarea_n) === String(t.n));
     for (const f of propias) out.push(fila(t, f.codigo, f.peligro, f.P, f.C, f.Pr, f.Cr, f.val_inh, f.val_res, f.medidas, f.jerarquia));
     for (const e of D.entorno){
+      if (!entornoAplica(t, e, k)) continue;
       const hig = typeof e.inherente[0] !== 'number';
       out.push(fila(t, e.codigo, e.peligro, hig?null:e.inherente[0], hig?null:e.inherente[1], hig?null:e.residual[0], hig?null:e.residual[1], hig?e.inherente[2]+'|'+e.inherente[3]:null, hig?e.residual[2]+'|'+e.residual[3]:null, e.medidas, e.jerarquia, true, e.resp));
     }
   }
   return out;
 }
+/* Ruido (P1) solo en tareas con fuente de ruido y RUV (P5) solo al aire libre, como en las MIPER de la prevencionista del área.
+   Manda lo que dijo la IA al evaluar la tarea (k.entornoTarea); si no lo dijo, se decide por el texto de la tarea. El resto del entorno va en todas. */
+const RESP_DEF = 'ADC/JEFE DE OPERACIONES/SUPERVISION';
+const RE_RUIDO = /ruido|esmeril|galleter|amolad|taladr|impacto|neum[aá]tic|martill|combo|compresor|soldad|oxicorte|corte|chancador|en operaci[oó]n|en movimiento|motor|generador|hidrolav|perfor|picad|vibrad/i;
+const RE_INTERIOR = /sala el[eé]ctrica|sala de|subestaci|\bs\/e\b|taller|interior|recinto|bodega|oficina|techad|dentro de|cabina|t[uú]nel|galer[ií]a/i;
+function entornoAplica(t, e, k){
+  const c = String(e.codigo || '').split('_')[0];
+  if (c !== '(P1)' && c !== '(P5)') return true;
+  const x = k && k.entornoTarea && k.entornoTarea[String(t.n)];
+  const txt = [t.tarea, t.energias, t.linea_fuego, t.evento, t.control_principal].flat().filter(Boolean).join(' ');
+  if (c === '(P1)') return x ? x.ruido : RE_RUIDO.test(txt);
+  return x ? x.sol : !RE_INTERIOR.test(txt + ' ' + ((k && (k.titulo + ' ' + (k.area||'') + ' ' + (k.equipo||''))) || ''));
+}
 function fila(t, codigo, peligro, P, C, Pr, Cr, vi, vr, medidas, jer, entorno, resp){
   codigo = String(codigo||'').replace(/_RC(\d\d)/,'_RF$1');
   const cat = (D.catalogo.find(c=>c.cod===codigo)||{}).cat || '';
-  const r = { tarea_n: t.n, tarea: t.tarea, cargo: (t.cargos||[]).join(' / '), dotacion: t.dotacion, codigo: String(codigo||''), cat, peligro: sinRC(String(peligro||'')), medidas: sinRC(String(medidas||'')), jerarquia: String(jer||''), resp: resp || 'ADC / SUPERVISION', entorno: !!entorno };
+  const r = { tarea_n: t.n, tarea: t.tarea, cargo: (t.cargos||[]).join(' / '), dotacion: t.dotacion, codigo: String(codigo||''), cat, peligro: sinRC(String(peligro||'')), medidas: sinRC(String(medidas||'')), jerarquia: String(jer||''), resp: resp && !/^ADC\s*\/\s*SUPERVISI[OÓ]N$/i.test(resp) ? resp : RESP_DEF, entorno: !!entorno };
   P=num(P); C=num(C); Pr=num(Pr); Cr=num(Cr);
   // Higiene / músculo-esquelético: texto oficial completo y nivel (si la IA lo deja vacío se calcula con la tabla NIVELES del formato)
   const ns = v => { const [a,b] = String(v||'|').split('|'); const t = window.kxTextoVRE(a); const n = String(b||'').trim(); return [t, n && !/^(TOLERABLE|MODERADO|IMPORTANTE|INTOLERABLE|null|undefined)$/i.test(n) ? n : nivelContrato(codigo, t)]; };
@@ -845,7 +860,7 @@ function tablaMiper(){
     prev = f.tarea_n;
   }
   t.append(tb);
-  return h('div',{}, h('p',{class:'sub',text:k.miper.length+' filas. Las filas más claras son los peligros de entorno del área que el kit repite en cada tarea.'}), h('div',{class:'tw'}, t));
+  return h('div',{}, h('p',{class:'sub',text:k.miper.length+' filas. Las filas más claras son los peligros de entorno del área que el kit agrega solo (ruido solo en tareas con fuente de ruido y RUV solo al aire libre).'}), h('div',{class:'tw'}, t));
 }
 function editorFila(f){
   const k = S.cur;
@@ -1189,7 +1204,7 @@ function aplicarHallazgo(x){
   if (c.tipo === 'entorno'){
     let agregadas = 0;
     for (const tn of c.tareas || []){ const t = k.listado.tareas.find(t => t.n === tn); if (!t) continue;
-      for (const e of D.entorno){ if (k.miper.some(f => f.tarea_n === tn && f.codigo.split('_')[0] === e.codigo.split('_')[0])) continue;
+      for (const e of D.entorno){ if (k.miper.some(f => f.tarea_n === tn && f.codigo.split('_')[0] === e.codigo.split('_')[0])) continue; if (!entornoAplica(t, e, k)) continue;
         const hig = typeof e.inherente[0] !== 'number';
         const nf = fila(t, e.codigo, e.peligro, hig?null:e.inherente[0], hig?null:e.inherente[1], hig?null:e.residual[0], hig?null:e.residual[1], hig?e.inherente[2]+'|'+e.inherente[3]:null, hig?e.residual[2]+'|'+e.residual[3]:null, e.medidas, e.jerarquia, true, e.resp);
         let j = -1; k.miper.forEach((f, i) => { if (f.tarea_n === tn) j = i; }); k.miper.splice(j + 1, 0, nf); agregadas++; } }
@@ -1449,13 +1464,13 @@ function vNoFatales(){
   const fil = S.nfFiltro || 'entorno';
   $main.append(h('div',{class:'row'}, ...[['entorno','En todas las tareas ('+ENT_TODOS.length+')'],['catalogo','Resto del catálogo']].map(([v,t]) => h('button',{class:'btn sm'+(fil===v?' pri':''),onclick:()=>{S.nfFiltro=v;render();},text:t}))));
   if (fil === 'entorno'){
-    $main.append(h('p',{class:'sub',text:'Estos peligros se agregan solos en cada tarea de la MIPER, porque están presentes en todo el sector.'}));
+    $main.append(h('p',{class:'sub',text:'Estos peligros se agregan solos en cada tarea de la MIPER, porque están presentes en todo el sector. Excepciones: el ruido va solo en tareas con fuente de ruido y la radiación UV solo en tareas al aire libre.'}));
     for (const e of ENT_TODOS){
       const id = nfId(e.codigo); const cat = e.categoria || (D.catalogo.find(c => c.cod === e.codigo)||{}).cat || 'SEGURIDAD_EMERGENCIA';
       const pel = h('textarea',{class:'in',rows:2,'aria-label':'Peligro'}); pel.value = e.peligro || '';
       const med = h('textarea',{class:'in',rows:6,'aria-label':'Medidas de control'}); med.value = e.medidas || '';
       const inh = nfEval(cat, e.inherente, 'Inherente'), res = nfEval(cat, e.residual, 'Residual');
-      const jer = nfSelect(JER_OF, e.jerarquia, 'Jerarquía'); const resp = h('input',{class:'in','aria-label':'Responsable'}); resp.value = e.resp || 'ADC / SUPERVISION';
+      const jer = nfSelect(JER_OF, e.jerarquia, 'Jerarquía'); const resp = h('input',{class:'in','aria-label':'Responsable'}); resp.value = e.resp || RESP_DEF;
       const act = h('input',{type:'checkbox'}); act.checked = e.activo !== false;
       const msg = h('span',{class:'sub',role:'status'}); const ed = e._editado;
       $main.append(h('div',{class:'card'}, h('div',{class:'row between'}, h('h2',{text:e.codigo.replace(/_/g,' ')}), h('div',{class:'row'}, h('span',{class:'chip n',text:cat.replace(/_/g,' ')}), ed ? h('span',{class:'chip w',text:'Editado por '+(ed.por||'—')+' · '+String(ed.fecha||'').slice(0,10)}) : h('span',{class:'chip g',text:'Original'}))),
@@ -1475,7 +1490,7 @@ function vNoFatales(){
     $main.append(h('div',{class:'card'}, h('h2',{text:'Agregar otro peligro en todas las tareas'}), h('div',{class:'row'}, sel, msg,
       h('button',{class:'btn sm',onclick:()=>{ const c = D.catalogo.find(x => x.cod === sel.value); if (!c){ msg.textContent = 'Elige un peligro.'; return; }
         const p = c.pares[0] || []; const hig = typeof p[0] !== 'number';
-        const datos = { peligro: (c.ej||[])[0] || c.cod.replace(/^\([^)]*\)_/,'').replace(/_/g,' '), categoria: c.cat, inherente: hig ? ['NA','NA',p[0],nivelContrato(c.cod,p[0])] : [p[0],p[1],p[0]*p[1],NIVEL(p[0]*p[1])], residual: hig ? ['NA','NA',p[1],nivelContrato(c.cod,p[1])] : [p[2],p[3],p[2]*p[3],NIVEL(p[2]*p[3])], medidas: '', jerarquia: 'CONTROLES ADMINISTRATIVOS', resp: 'ADC / SUPERVISION', activo: true };
+        const datos = { peligro: (c.ej||[])[0] || c.cod.replace(/^\([^)]*\)_/,'').replace(/_/g,' '), categoria: c.cat, inherente: hig ? ['NA','NA',p[0],nivelContrato(c.cod,p[0])] : [p[0],p[1],p[0]*p[1],NIVEL(p[0]*p[1])], residual: hig ? ['NA','NA',p[1],nivelContrato(c.cod,p[1])] : [p[2],p[3],p[2]*p[3],NIVEL(p[2]*p[3])], medidas: '', jerarquia: 'CONTROLES ADMINISTRATIVOS', resp: RESP_DEF, activo: true };
         guardarNF(nfId(c.cod), { tipo: 'entorno', codigo: c.cod, nuevo: true, datos }, msg).then(render); },text:'Agregar'}))));
   } else {
     $main.append(h('p',{class:'sub',text:'Valores típicos (inherente → residual) que la app propone cuando estos peligros aparecen en una tarea. La primera fila es la que más se usa.'}));

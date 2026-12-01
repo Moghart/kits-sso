@@ -528,6 +528,7 @@ ${k.listado ? '\nListado actual editado por el usuario (respeta sus cambios de t
 
 Riesgos de fatalidad (SIGO-G-012 v002). Declarados por BERLIAM para el contrato: ${Object.entries(D.rfcat).filter(([c,r])=>r.declarado).map(([c,r])=>c+' '+r.nombre).join('; ')}. No declarados (asígnalos solo si la tarea de verdad expone a ese riesgo; quedan como alerta porque habría que declararlos): ${Object.entries(D.rfcat).filter(([c,r])=>!r.declarado).map(([c,r])=>c+' '+r.nombre).join('; ')}.
 Cargos habituales: Supervisor, Mecánico, Eléctrico, Rigger, Operador de grúa / puente grúa, Soldador, Ayudante. BERLIAM hace mantención mecánica y eléctrica industrial; no hace cambio ni empalme de cintas.
+${REGLA_RF01}
 
 Responde SOLO con JSON con esta forma:
 {"titulo":"…","tareas":[{"n":"1","tarea":"Coordinar…","rnr":"R","cargos":["Supervisor"],"dotacion":1,"energias":["…"],"linea_fuego":"…","evento":"…","rf":["RF09"],"control_principal":"…","y_si_falla":"…"}],"preguntas":[{"pregunta":"…","opciones":["Sí","No"],"por_que":"qué cambia en la MIPER con cada opción"}],"faltantes":["…"]}
@@ -564,6 +565,7 @@ Respuestas nuevas del usuario:
 ${nuevas.length ? nuevas.map(([q,v]) => '- ' + q + ': ' + v).join('\n') : '(ninguna)'}
 
 Riesgos de fatalidad válidos (SIGO-G-012 v002): ${Object.entries(D.rfcat).map(([c,r]) => c + (r.declarado ? '' : '(no declarado)')).join(', ')}.
+${REGLA_RF01}
 
 ⟦S4⟧
 Devuelve SOLO las tareas cuyo análisis cambia por estas respuestas (mismo n y mismo texto de tarea; no agregues ni quites tareas). Si ninguna cambia, "tareas" va vacío.
@@ -620,7 +622,7 @@ ${catalogoTexto()}
 
 ⟦S9⟧
 
-Responde SOLO con JSON: {"filas":[{"tarea_n":"1","codigo":"(B1)_RF09_Atrapamiento","peligro":"…","P":4,"C":4,"Pr":2,"Cr":4,"val_inh":null,"val_res":null,"medidas":"…","jerarquia":"…"}],"respuestas_aplicadas":[{"pregunta":"…","cambio":"…"}],"entorno":[{"tarea_n":"1","ruido":false,"sol":true}]} En "entorno" pon una entrada por tarea: "ruido" es true solo si en la tarea o junto a ella hay una fuente de ruido (herramientas eléctricas o neumáticas, esmeril, golpes con martillo, compresor, corte o soldadura, equipos o planta en operación); "sol" es true si la tarea se hace al aire libre con exposición al sol y false si se hace en sala eléctrica, subestación, taller, recinto techado o dentro de un equipo.${resLote(lote).length ? ' En "respuestas_aplicadas" pon una entrada por cada dato confirmado de estas tareas: "pregunta" es el texto exacto de la pregunta y "cambio" dice en una frase qué fila de la MIPER cambió por esa respuesta (peligro agregado o quitado, código, P×C o medida concreta). Si de verdad no cambia nada, explica por qué en "cambio".' : ''}`;
+Responde SOLO con JSON: {"filas":[{"tarea_n":"1","codigo":"(B1)_RF09_Atrapamiento","peligro":"…","P":4,"C":4,"Pr":2,"Cr":4,"val_inh":null,"val_res":null,"medidas":"…","jerarquia":"…"}],"respuestas_aplicadas":[{"pregunta":"…","cambio":"…"}],"entorno":[{"tarea_n":"1","ruido":false,"sol":true}]} En "entorno" pon una entrada por tarea: "ruido" es true solo si en la tarea o junto a ella hay una fuente de ruido (herramientas eléctricas o neumáticas, esmeril, golpes con martillo, compresor, corte o soldadura, equipos o planta en operación); "sol" es true si la tarea se hace al aire libre con exposición al sol y false si se hace en sala eléctrica, subestación, taller, recinto techado o dentro de un equipo. ${REGLA_RF01}${resLote(lote).length ? ' En "respuestas_aplicadas" pon una entrada por cada dato confirmado de estas tareas: "pregunta" es el texto exacto de la pregunta y "cambio" dice en una frase qué fila de la MIPER cambió por esa respuesta (peligro agregado o quitado, código, P×C o medida concreta). Si de verdad no cambia nada, explica por qué en "cambio".' : ''}`;
       const r = await pedir(prompt, `${intento ? 'Completando' : 'Evaluando'} peligros de las tareas ${lote[0].n} a ${lote[lote.length-1].n} (${li+1} de ${lotes.length})`, 'default');
       for (const f of (r && r.filas) || []) filas.push(f);
       for (const x of (r && r.respuestas_aplicadas) || []) if (x && x.pregunta) efecto[String(x.pregunta)] = String(x.cambio||'');
@@ -649,6 +651,9 @@ function construirMiper(filas){
 /* Ruido (P1) solo en tareas con fuente de ruido y RUV (P5) solo al aire libre, como en las MIPER de la prevencionista del área.
    Manda lo que dijo la IA al evaluar la tarea (k.entornoTarea); si no lo dijo, se decide por el texto de la tarea. El resto del entorno va en todas. */
 const RESP_DEF = 'ADC/JEFE DE OPERACIONES/SUPERVISION';
+/* Criterio de la prevencionista del área (2026-11-30): el RF01 es solo de lo eléctrico. */
+const REGLA_RF01 = 'RF01 (contacto con energía eléctrica) solo va en tareas que ejecuta personal eléctrico o que intervienen equipos o circuitos eléctricos. En el bloqueo que hace personal mecánico u otra disciplina (solo instala su candado y tarjeta fuera de la sala eléctrica) no uses RF01: usa RF04 (liberación descontrolada de energía) y RF09 (atrapamiento) en el área del equipo.';
+const esElectrico = t => /el[eé]ctric/i.test((t.cargos||[]).join(' ') + ' ' + (t.cargo||''));
 const RE_RUIDO = /ruido|esmeril|galleter|amolad|taladr|impacto|neum[aá]tic|martill|combo|compresor|soldad|oxicorte|corte|chancador|en operaci[oó]n|en movimiento|motor|generador|hidrolav|perfor|picad|vibrad/i;
 const RE_INTERIOR = /sala el[eé]ctrica|sala de|subestaci|\bs\/e\b|taller|interior|recinto|bodega|oficina|techad|dentro de|cabina|t[uú]nel|galer[ií]a/i;
 function entornoAplica(t, e, k){
@@ -688,6 +693,7 @@ function alertas(){
   for (const t of k.listado.tareas){
     const fs = k.miper.filter(f=>f.tarea_n===t.n && !f.entorno);
     if (!fs.length) A.push(['b',`Tarea ${t.n}: no tiene peligros propios evaluados.`]);
+    if (!esElectrico(t) && fs.some(f => /_RF01_/.test(f.codigo))) A.push(['w',`Tarea ${t.n}: tiene RF01 (contacto eléctrico) pero no la ejecuta personal eléctrico. Si el personal solo instala candado y tarjeta, corresponde RF04 y RF09.`]);
     for (const rf of t.rf){ const rr = D.rfcat[rf]; if (!rr) A.push(['b',`Tarea ${t.n}: ${rf} no existe en la SIGO-G-012 vigente.`]); else if (!rr.declarado) A.push(['b',`Tarea ${t.n}: ${rf} ${rr.nombre} no está en la declaración de aplicabilidad de BERLIAM. El RESSO v11 descuenta 5% por exponerse a un RF no declarado: decláralo o cambia el método.`]); }
     for (const rf of t.rf){ const rc = 'RF' + rf.slice(2); if (!CODES.some(c=>c.includes(rc))) continue; if (!k.miper.some(f=>f.tarea_n===t.n && (f.codigo.includes('_'+rc+'_') || f.codigo.includes('_'+rc)))) A.push(['w',`Tarea ${t.n}: el listado marca ${rf} pero la MIPER no tiene un peligro ${rc}.`]); }
   }

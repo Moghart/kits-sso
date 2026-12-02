@@ -436,9 +436,13 @@ function filaSinRC(f){
   if (TIENE_RC.test(f.medidas || '')){ const e = D.entorno.find(e => e.codigo === f.codigo && !TIENE_RC.test(e.medidas || '')); f.medidas = e ? e.medidas : sinRC(f.medidas); }
   return f;
 }
+const esB64 = (key, v) => /b64$/i.test(key) || (v.length > 400 && /^[A-Za-z0-9+/]+=*$/.test(v));
+/* Decodifica base64 sin caerse: un archivo dañado devuelve null (antes rompía la descarga del kit completo). */
+const deB64Seguro = b => { try { return typeof b === 'string' && b ? deB64(b) : null; } catch { return null; } };
 function migrarRC(k){
   (k.miper || []).forEach(filaSinRC);
-  (function w(o){ if (!o || typeof o !== 'object') return; for (const key of Object.keys(o)){ const v = o[key]; if (typeof v === 'string') o[key] = sinRC(v); else if (v && typeof v === 'object') w(v); } })(k);
+  // Los archivos guardados en base64 (mapa .xlsx, fotos/croquis) no se tocan: cambiar "RC5" por "RF05" dentro de ellos los dañaba.
+  (function w(o){ if (!o || typeof o !== 'object') return; for (const key of Object.keys(o)){ const v = o[key]; if (typeof v === 'string'){ if (!esB64(key, v)) o[key] = sinRC(v); } else if (v && typeof v === 'object') w(v); } })(k);
   return k;
 }
 window.kxSinRC = sinRC; window.kxFilaSinRC = filaSinRC; window.kxMigrarRC = migrarRC;
@@ -1585,7 +1589,7 @@ async function bajarMapa(){
   const k = S.cur; S.err = null;
   try {
     if (!k.mapaB64 && S.mapa && S.mapa.b64 && S.mapa.archivo === k.mapaArchivo){ k.mapaB64 = S.mapa.b64; guardar(); }
-    await guardarArchivo(nombreBase() + '_mapa_SIGO-F-011.xlsx', k.mapaB64 ? new Blob([deB64(k.mapaB64)]) : await mapaOficialKit(k));
+    const mb = deB64Seguro(k.mapaB64); await guardarArchivo(nombreBase() + '_mapa_SIGO-F-011.xlsx', mb ? new Blob([mb]) : await mapaOficialKit(k));
   } catch (e) { S.err = 'No se pudo armar el mapa (' + (e.message||'error') + ').'; render(); }
 }
 function mapaDesdeKit(k){
@@ -1613,8 +1617,9 @@ async function bajarKitCompleto(){
   const k = S.cur; S.err = null; if (bloqueoDescarga(k)) return; COLECTOR = [];
   try {
     if (!k.mapaB64 && S.mapa && S.mapa.b64 && S.mapa.archivo === k.mapaArchivo){ k.mapaB64 = S.mapa.b64; guardar(); }
-    if (k.mapaB64) COLECTOR.push([nombreBase() + '_mapa_SIGO-F-011.xlsx', deB64(k.mapaB64)]);
-    else COLECTOR.push([nombreBase() + '_mapa_SIGO-F-011.xlsx', await mapaOficialKit(k)]);
+    const mb = deB64Seguro(k.mapaB64);
+    if (k.mapaB64 && !mb) S.aviso = 'El mapa que subiste quedó dañado en el kit: el zip trae el mapa SIGO-F-011 armado por la app. Si necesitas el original, vuelve a cargarlo.';
+    COLECTOR.push([nombreBase() + '_mapa_SIGO-F-011.xlsx', mb || await mapaOficialKit(k)]);
     await bajarMiperOficial();
     if (k.proc) bajarProc();
     bajarTraz();
@@ -1768,7 +1773,7 @@ function bajarProc(){
   x += H1('4. DEFINICIONES Y ABREVIATURAS') + tbl([2600,8000],[['Término','Definición'],...B.definiciones.map(([t,d])=>[{t,b:true},d]),...DEF_ELEC],{head:'gray'});
   // 5
   // 5 (formato ME-0060): descripción de la tarea con columna para imagen o croquis
-  const CQ = k.croquis || {}, fotoCq = clave => { const I = CQ[clave]; if (!I) return ''; const n = 'croquis_' + clave.replace(/\W/g,'_'); const alto = Math.min(8, 5.8 * I.h / I.w); return {xml:`<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr>${img(n, 5.8, I.h / I.w * 5.8 > 8 ? alto : 0, I)}</w:p>`}; };
+  const CQ = k.croquis || {}, CQmal = [], fotoCq = clave => { const I = CQ[clave]; if (!I) return ''; if (!deB64Seguro(I.b64)){ CQmal.push(clave.replace('paso:','paso ').replace(/post:(\d+)/, (m,i) => 'post ' + (Number(i)+1))); return ''; } const n = 'croquis_' + clave.replace(/\W/g,'_'); const alto = Math.min(8, 5.8 * I.h / I.w); return {xml:`<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr>${img(n, 5.8, I.h / I.w * 5.8 > 8 ? alto : 0, I)}</w:p>`}; };
   const CROQ = [7000,3600], croquis = filas => tbl(CROQ,[['DESCRIPCIÓN DE LA TAREA','IMAGEN - CROQUIS'],...filas.map(([f,cl])=>[{xml:f,top:1},fotoCq(cl)])],{head:'black'});
   const sub = t => para(t,{b:true,before:120,after:40,keep:true});
   x += H1('5. DESARROLLO DE LA ACTIVIDAD');
@@ -1851,6 +1856,7 @@ function bajarProc(){
   const logoBytes = Uint8Array.from(atob(D.logo), c=>c.charCodeAt(0));
   const blob = zip([['[Content_Types].xml',ct],['_rels/.rels',rels],['word/document.xml',sinRC(docXml)],['word/_rels/document.xml.rels',drels],['word/styles.xml',styles],['word/settings.xml',settings],['word/header1.xml',sinRC(hdr)],['word/footer1.xml',ftr],['word/_rels/header1.xml.rels',hrels],['word/media/logo.jpg',logoBytes], ...IMGS.map(([n,I])=>['word/media/'+n+'.'+I.ext, Uint8Array.from(atob(I.b64), c=>c.charCodeAt(0))])]);
   guardarArchivo(nombreBase()+'_procedimiento.docx', blob);
+  if (CQmal.length){ S.aviso = 'Estas imágenes están dañadas y no salieron en el procedimiento; vuelve a subirlas: ' + CQmal.join(', ') + '.'; render(); }
 }
 render();
 })();

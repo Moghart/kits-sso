@@ -1678,7 +1678,7 @@ async function bajarMiperOficial(){
   } catch (e) { S.busy = null; S.err = 'No se pudo armar la MIPER oficial (' + (e.message||'error') + '). El kit queda guardado; avisa al administrador.'; render(); }
 }
 const X = s => String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-function run(t, o={}){ return `<w:r><w:rPr>${o.b?'<w:b/>':''}${o.u?'<w:u w:val="single"/>':''}${o.color?`<w:color w:val="${o.color}"/>`:''}<w:sz w:val="${(o.size||9)*2}"/></w:rPr><w:t xml:space="preserve">${X(t)}</w:t></w:r>`; }
+function run(t, o={}){ return `<w:r><w:rPr>${o.b?'<w:b/>':''}${o.u?'<w:u w:val="single"/>':''}${o.color?`<w:color w:val="${o.color}"/>`:''}<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="${(o.size||11)*2}"/></w:rPr><w:t xml:space="preserve">${X(t)}</w:t></w:r>`; }
 function para(t, o={}){
   const ppr = `<w:pPr>${o.style?`<w:pStyle w:val="${o.style}"/>`:''}${o.num?'':''}<w:spacing w:before="${o.before||0}" w:after="${o.after==null?60:o.after}"/>${o.ind?`<w:ind w:left="${o.ind}" w:hanging="${o.hang||0}"/>`:''}${o.jc?`<w:jc w:val="${o.jc}"/>`:''}${o.pb?'<w:pageBreakBefore/>':''}</w:pPr>`;
   const runs = Array.isArray(t) ? t.map(x=>typeof x==='string'?run(x,o):run(x.t,{...o,...x})).join('') : run(t,o);
@@ -1695,7 +1695,7 @@ function tbl(widths, rows, o={}){
       const span = c && c.span ? `<w:gridSpan w:val="${c.span}"/>` : '';
       const w = c && c.span ? widths.slice(ci, ci+c.span).reduce((a,b)=>a+b,0) : widths[ci];
       const fill = head ? (o.head==='black'?'000000':'D9D9D9') : (c&&c.fill)||null;
-      const body = c && c.xml ? c.xml : para(c && c.t!=null ? c.t : (c==null?'':c), {b: head || (c&&c.b), color: head&&o.head==='black'?'FFFFFF':null, size: head?9:8.5, jc: head?'center':null, after:20});
+      const body = c && c.xml ? c.xml : para(c && c.t!=null ? c.t : (c==null?'':c), {b: head || (c&&c.b), color: head&&o.head==='black'?'FFFFFF':null, size: head?9:8.5, jc: head?'center':(c&&c.jc)||null, after:20});
       return `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${span}${fill?`<w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>`:''}<w:vAlign w:val="${(c&&c.top)?'top':'center'}"/></w:tcPr>${body}</w:tc>`;
     }).join('')}</w:tr>`;
   }).join('');
@@ -1718,12 +1718,13 @@ function bajarProc(){
   let x = '';
   // portada
   for (let i=0;i<8;i++) x += para('');
-  x += para(p.titulo,{b:true,size:12,jc:'center',after:0}) + para(p.codigo,{b:true,size:12,jc:'center',after:0}) + para('Revisión '+(p.revision||'0')+' · '+(p.fecha_emision||''),{size:10,jc:'center'});
+  x += para(p.titulo,{b:true,size:14,jc:'center',after:0}) + para(p.codigo,{b:true,size:14,jc:'center',after:0});
   for (let i=0;i<10;i++) x += para('');
-  const firma = l => l.map(([t,b])=>para(t,{b:true,u:b,after:40})).join('');
-  const FK = firmasKit(k); const nm = (r,lbl) => lbl + (FK[r].nombre || '____________________'); const cg = r => 'Cargo/Función: ' + (FK[r].cargo || '________________');
-  x += tbl([5300,5300],[[{xml:firma([['Confeccionado por:',1],[nm('confecciona','Nombre/s: ')],[cg('confecciona')],['Firma/s: ______________________'],[''],['Toma Conocimiento Comité Paritario:'],[nm('cphs','Nombre: ')],['Firma: _______________________']]),top:1},{xml:firma([['Aprobado por Administrador de Contrato:',1],[nm('aprueba','Nombre: ')],['Firma: _______________________'],[''],['Revisado por Jefe Depto. Prevención de Riesgos:',1],[nm('revisa','Nombre: ')],['Firma: _______________________']]),top:1}],[{t:'Fecha de emisión/actualización: '+p.fecha_emision,span:2}]]);
-  x += para('Este documento aplica a Veltis y sus tres compañías operativas',{jc:'center',after:0}) + para('Steel, Berliam, Walvis',{jc:'center'});
+  const firma = l => l.map(([t,b])=>para(t,{b:!!b,u:b===2,after:60})).join('');
+  const hoy = new Date(), dd = n => String(n).padStart(2,'0');
+  const emision = dd(hoy.getDate()) + '/' + dd(hoy.getMonth()+1) + '/' + hoy.getFullYear(), vigencia = dd(hoy.getDate()) + '/' + dd(hoy.getMonth()+1) + '/' + (hoy.getFullYear()+3);
+  // Firmas en blanco: quien firma cambia según el área (pedido de la prevencionista, formato ME-0060).
+  x += tbl([5300,5300],[[{xml:firma([['Confeccionado por:',1],['Nombre/s: ______________________________'],['Cargo/Función: _________________________'],['Firma/s: _______________________________'],[''],['Toma de conocimiento CPHS:',1],['Nombre: ________________________________'],['Cargo: _________________________________'],[''],['Fecha de emisión/actualización: '+emision],['Vigencia: '+vigencia]]),top:1},{xml:firma([['Aprobado por: Administrador de Contrato',2],['Nombre: _______________________________'],['Cargo: ________________________________'],['Firma: ________________________________'],[''],['Revisado por: Jefe depto. de prevención de riesgos',2],['Cargo: ________________________________'],['Firma: ________________________________']]),top:1}],[{t:'La impresión de este documento es copia No Controlada',span:2,jc:'center'}]]);
   // historial e índice
   x += para('HISTORIAL DEL CAMBIO',{b:true,pb:true,after:80});
   x += tbl([1200,5600,1600,2000],[['REVISIÓN','CONTROL DEL CAMBIO','ÍTEM','FECHA DEL CAMBIO'],...p.historial.map(r=>r.map(String))],{head:'gray'});
@@ -1732,26 +1733,26 @@ function bajarProc(){
   // 1-4
   x += para('',{pb:true}) + H1('1. OBJETIVO') + para(p.objetivo||B.objetivo,{ind:450,jc:'both'});
   x += H1('2. ALCANCE') + B.alcance.map(a=>para(a.replace('{titulo}',p.titulo),{ind:450,jc:'both'})).join('');
-  x += H1('3. RESPONSABILIDADES') + tbl([2900,7700],[['FUNCIÓN','RESPONSABILIDADES'],...B.responsabilidades.map(([f,it])=>[{t:f,b:true},{xml:it.map(i=>bullet(i,{size:8.5,ind:300})).join('')}])],{head:'gray'});
+  x += H1('3. RESPONSABILIDADES') + tbl([2900,7700],[['FUNCIÓN','RESPONSABILIDADES'],...B.responsabilidades.map(([f,it])=>[{t:f,b:true},{xml:it.map(i=>bullet(i,{size:10,ind:300})).join('')}])],{head:'gray'});
   x += H1('4. DEFINICIONES Y ABREVIATURAS') + tbl([2600,8000],[['Término','Definición'],...B.definiciones.map(([t,d])=>[{t,b:true},d])],{head:'gray'});
   // 5
   x += H1('5. DESARROLLO DE LA ACTIVIDAD') + H2('5.1 PUNTOS DE BLOQUEO') + para(B.bloqueo_intro);
   for (const b of p.bloqueo) x += tbl([2200,3400,2800,2200],[['ÁREA DE TRABAJO','EQUIPOS A BLOQUEAR','TAG EQUIPOS','SALA ELÉCTRICA'],...b.filas.map((f,i)=>[{t:i?'':b.area,b:true},f[0],f[1]||'[completar TAG]',f[2]])],{head:'black'});
   x += para(B.bloqueo_nota) + para('NOTA: En base a:',{b:true}) + B.bloqueo_base.map(t=>bullet(t)).join('');
   x += H2('5.2 HERRAMIENTAS, MATERIALES Y EPP');
-  const R = p.recursos, caja = (t,l)=>({top:1, xml: para(t,{b:true,after:40}) + (l.length?l:['[completar]']).map(i=>bullet(i,{sym:'✓',size:8.5,ind:300})).join('')});
+  const R = p.recursos, caja = (t,l)=>({top:1, xml: para(t,{b:true,after:40}) + (l.length?l:['[completar]']).map(i=>bullet(i,{sym:'✓',size:10,ind:300})).join('')});
   x += tbl([5300,5300],[[caja('INSUMOS',R.insumos),caja('HERRAMIENTAS',R.herramientas)],[caja('EQUIPOS DE APOYO',R.equipos_apoyo),caja('REPUESTOS',R.repuestos)],[caja('ELEMENTOS DE PROTECCIÓN PERSONAL',[...new Set([...B.epp_base,...R.epp])]),caja('EQUIPOS DE PROTECCIÓN PERSONAL ESPECÍFICOS',R.epp_especificos)]]);
   x += H2('5.3 ACTIVIDADES PREVIAS AL MANTENIMIENTO') + para('Antes de ejecutar el trabajo se deben realizar las siguientes tareas:') + B.previas.map(([t,d])=>para(t,{b:true,before:60,after:20})+para(d,{jc:'both'})).join('');
-  x += H2('5.4 PASO A PASO DE LA ACTIVIDAD') + tbl([10600],[['DESCRIPCIÓN DE LA TAREA'],...p.pasos.map(s=>[{xml:para(s.n+'  '+s.t,{size:8.5,ind:500,hang:500,after:20})}])],{head:'black'});
+  x += H2('5.4 PASO A PASO DE LA ACTIVIDAD') + tbl([10600],[['DESCRIPCIÓN DE LA TAREA'],...p.pasos.map(s=>[{xml:para(s.n+'  '+s.t,{size:10,ind:500,hang:500,after:20})}])],{head:'black'});
   x += para('PELIGROS, RIESGOS Y CONTROLES CRÍTICOS',{b:true,before:120});
   for (const r of p.rf_tablas){
-    let m = r.medidas.map(t=>bullet(t,{size:8.5,ind:300})).join('');
-    const bloque = (lbl, arr) => arr.length ? para(lbl,{b:true,u:true,size:8.5,after:20}) + arr.map(c=>bullet(c.cod+': '+c.nombre,{b:true,size:8.5,ind:300}) + ((c.erosion||[]).length ? para('Factores de erosión del control:',{u:true,size:7.5,ind:500,after:10}) + c.erosion.map(e=>bullet(e,{size:7.5,color:'595959',ind:760})).join('') : '')).join('') : '';
+    let m = r.medidas.map(t=>bullet(t,{size:10,ind:300})).join('');
+    const bloque = (lbl, arr) => arr.length ? para(lbl,{b:true,u:true,size:10,after:20}) + arr.map(c=>bullet(c.cod+': '+c.nombre,{b:true,size:10,ind:300}) + ((c.erosion||[]).length ? para('Factores de erosión del control:',{u:true,size:9,ind:500,after:10}) + c.erosion.map(e=>bullet(e,{size:9,color:'595959',ind:760})).join('') : '')).join('') : '';
     m += bloque('Controles Preventivos:', r.preventivos) + bloque('Controles Mitigadores:', r.mitigadores);
-    if (r.sin_catalogo) m += para('[Completar controles críticos y factores de erosión con SIGO-G-012]',{size:8.5,color:'B42318'});
-    x += para(r.codigo+' '+r.titulo,{size:10,before:120,after:40}) + tbl([2700,7900],[['RIESGO','MEDIDA DE CONTROL'],[{xml:r.riesgos.map((t,i)=>bullet(t,{sym:(i+1)+'.',size:8.5,ind:300})).join('')||para(''),},{xml:m,top:1}]],{head:'black'});
+    if (r.sin_catalogo) m += para('[Completar controles críticos y factores de erosión con SIGO-G-012]',{size:10,color:'B42318'});
+    x += para(r.codigo+' '+r.titulo,{size:10,before:120,after:40}) + tbl([2700,7900],[['RIESGO','MEDIDA DE CONTROL'],[{xml:r.riesgos.map((t,i)=>bullet(t,{sym:(i+1)+'.',size:10,ind:300})).join('')||para(''),},{xml:m,top:1}]],{head:'black'});
   }
-  x += para('GESTIÓN DE RESIDUOS',{b:true,before:120}) + tbl([5300,5300],[['RIESGO','MEDIDA DE CONTROL'],[{xml:B.residuos[0].map((t,i)=>bullet(t,{sym:(i+1)+'.',size:8.5,ind:300})).join(''),top:1},{xml:B.residuos[1].map((t,i)=>bullet(t,{sym:(i+1)+'.',size:8.5,ind:300})).join(''),top:1}]],{head:'black'});
+  x += para('GESTIÓN DE RESIDUOS',{b:true,before:120}) + tbl([5300,5300],[['RIESGO','MEDIDA DE CONTROL'],[{xml:B.residuos[0].map((t,i)=>bullet(t,{sym:(i+1)+'.',size:10,ind:300})).join(''),top:1},{xml:B.residuos[1].map((t,i)=>bullet(t,{sym:(i+1)+'.',size:10,ind:300})).join(''),top:1}]],{head:'black'});
   x += H2('5.5 ACTIVIDADES POST MANTENIMIENTO') + B.post.map(([t,d])=>para(t,{b:true,before:60,after:20})+para(d,{jc:'both'})).join('');
   // 6-12
   x += H1('6. RIESGOS DE FATALIDAD') + p.rf.map(c=>bullet(B.rf_desc[c]||(c+' '+(RF_NOMBRES[c]||'')+': [completar descripción]'))).join('');
@@ -1774,10 +1775,13 @@ function bajarProc(){
   const docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W}><w:body>${x}${sect}</w:body></w:document>`;
   const cx = 1650000, cy = Math.round(cx*96/433);
   const logo = `<w:r><w:drawing><wp:inline><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="1" name="logo"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="logo.jpg"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdL"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
-  const hdr = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr ${W}><w:tbl><w:tblPr><w:tblW w:w="10540" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="7540"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p>${logo}</w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="7540" w:type="dxa"/></w:tcPr>${para(p.titulo,{size:10,jc:'right',after:0})}${para(p.codigo,{size:9,jc:'right',color:'595959'})}</w:tc></w:tr></w:tbl><w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="18" w:space="1" w:color="808080"/></w:pBdr></w:pPr></w:p></w:hdr>`;
+  const hdr = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr ${W}><w:tbl><w:tblPr><w:tblW w:w="10540" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="7540"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p>${logo}</w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="7540" w:type="dxa"/></w:tcPr>${para(p.titulo,{b:true,size:11,jc:'right',after:0})}${para(p.codigo,{b:true,size:11,jc:'right'})}</w:tc></w:tr></w:tbl><w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="18" w:space="1" w:color="808080"/></w:pBdr></w:pPr></w:p></w:hdr>`;
   const fld = c => `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> ${c} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`;
-  const ftr = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr ${W}><w:p><w:pPr><w:jc w:val="center"/></w:pPr>${run('Página ',{size:10})}${fld('PAGE')}${run(' de ',{size:10})}${fld('NUMPAGES')}</w:p></w:ftr>`;
-  const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Tahoma" w:hAnsi="Tahoma" w:eastAsia="Tahoma" w:cs="Tahoma"/><w:sz w:val="18"/><w:lang w:val="es-CL"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="60" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/></w:rPr></w:style></w:styles>`;
+  const mesAnio = (m => m.charAt(0).toUpperCase() + m.slice(1))(new Date().toLocaleDateString('es-CL',{month:'long'})) + '/' + new Date().getFullYear();
+  const celda = (w, inner) => `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${inner}</w:tc>`;
+  const pp = (runs, jc) => `<w:p><w:pPr><w:spacing w:after="0"/><w:jc w:val="${jc}"/></w:pPr>${runs}</w:p>`;
+  const ftr = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr ${W}><w:p><w:pPr><w:pBdr><w:top w:val="single" w:sz="8" w:space="1" w:color="808080"/></w:pBdr><w:spacing w:after="0"/></w:pPr></w:p><w:tbl><w:tblPr><w:tblW w:w="10540" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="1800"/><w:gridCol w:w="6940"/><w:gridCol w:w="1800"/></w:tblGrid><w:tr>${celda(1800, pp(run('Revisión '+(p.revision||'0'),{size:8}),'left') + pp(run(mesAnio,{size:8}),'left'))}${celda(6940, pp(run('Este documento aplica al Contrato Servicio de Mant. Chancado Primario y Correas N° Contrato 4600031257',{size:8}),'center'))}${celda(1800, pp(run('Página ',{size:8})+fld('PAGE')+run(' de ',{size:8})+fld('NUMPAGES'),'right'))}</w:tr></w:tbl></w:ftr>`;
+  const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Arial"/><w:sz w:val="22"/><w:lang w:val="es-CL"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="60" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/></w:rPr></w:style></w:styles>`;
   const settings = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:updateFields w:val="true"/></w:settings>`;
   const ct = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>`;
   const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`;

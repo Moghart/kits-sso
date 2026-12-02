@@ -279,7 +279,7 @@ async function guardarKit(){
     // La MIPER y el procedimiento pueden pasar el máximo de 256 KB por documento: se guardan aparte, en trozos.
     // Solo se reescriben las partes que cambiaron, y los trozos van en paralelo (cada llamada al servidor tarda 1 a 2 s).
     const o = JSON.parse(JSON.stringify(S.cur)); o._partes = {}; const envios = [];
-    for (const parte of ['miper','proc','mapaB64','revisionExt']){
+    for (const parte of ['miper','proc','mapaB64','revisionExt','croquis']){
       if (!o[parte]) continue;
       const txt = JSON.stringify(o[parte]); const n = Math.ceil(txt.length / 80000); const clave = o.id + '__' + parte;
       if (PARTES_GUARDADAS[clave] !== txt){
@@ -287,7 +287,7 @@ async function guardarKit(){
         envios.push(Promise.resolve().then(() => { PARTES_GUARDADAS[clave] = txt; }));
       }
       o._partes[parte] = n;
-      if (parte === 'mapaB64') o.mapaB64 = null; else if (parte === 'revisionExt') o.revisionExt = { _aparte: true }; else if (parte === 'miper'){ o._mcodigos = [...new Set(o.miper.map(f => f.codigo))]; o.miper = { _aparte: true }; } else o.proc = { _aparte: true, bloqueo: o.proc.bloqueo || [] };
+      if (parte === 'mapaB64') o.mapaB64 = null; else if (parte === 'croquis') o.croquis = null; else if (parte === 'revisionExt') o.revisionExt = { _aparte: true }; else if (parte === 'miper'){ o._mcodigos = [...new Set(o.miper.map(f => f.codigo))]; o.miper = { _aparte: true }; } else o.proc = { _aparte: true, bloqueo: o.proc.bloqueo || [] };
     }
     await Promise.all(envios);
     await db.doc('kits/' + o.id).set(o);
@@ -986,12 +986,36 @@ function cajaRevision(){
     h('div',{class:'row',style:'justify-content:flex-end'}, h('button',{class:'btn',onclick:()=>{ if(!mot.value.trim()){S.err='Escribe el motivo de la nueva revisión.';render();return;} nuevaRevision(mot.value.trim(), it.value.trim()); },text:'Crear revisión '+((Number(k.revision)||0)+1)})),
     k.tierPrueba ? h('p',{class:'sub',text: k.tierPrueba === 'mixto' ? 'Kit de prueba mixto: MIPER con el modelo completo; listado, preguntas y procedimiento con el modelo rápido.' : k.tierPrueba === 'proc' ? 'Kit de prueba: listado y MIPER copiados del kit original (modelo completo); solo el procedimiento con el modelo rápido.' : 'Kit de prueba: todo el análisis usa el modelo rápido de Claude.'}) : null);
 }
+/* Fotos o croquis por paso (columna IMAGEN - CROQUIS del formato ME-0060). Se achican a 1000 px en JPG y se guardan con el kit. */
+function achicarImagen(file){
+  return new Promise((ok, mal) => {
+    const url = URL.createObjectURL(file), im = new Image();
+    im.onload = () => { const f = Math.min(1, 1000 / Math.max(im.width, im.height)), w = Math.round(im.width * f), hh = Math.round(im.height * f);
+      const c = document.createElement('canvas'); c.width = w; c.height = hh; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, hh); g.drawImage(im, 0, 0, w, hh);
+      URL.revokeObjectURL(url); ok({ b64: c.toDataURL('image/jpeg', 0.75).split(',')[1], w, h: hh, ext: 'jpg' }); };
+    im.onerror = () => { URL.revokeObjectURL(url); mal(new Error('imagen')); };
+    im.src = url; });
+}
+function botonCroquis(clave){
+  const k = S.cur, I = (k.croquis || {})[clave], id = 'cq_' + clave.replace(/\W/g, '_');
+  const subir = async e => { const f = e.target.files[0]; if (!f) return;
+    try { const im = await achicarImagen(f); k.croquis = { ...(k.croquis || {}), [clave]: im }; render(); await guardar(); }
+    catch { S.err = 'No pude leer esa imagen. Prueba con una foto JPG o PNG.'; render(); } };
+  const quitar = async () => { const c = { ...(k.croquis || {}) }; delete c[clave]; k.croquis = c; render(); await guardar(); };
+  return h('div',{class:'row',style:'gap:8px;align-items:center;margin:4px 0 10px'},
+    I ? h('img',{src:'data:image/jpeg;base64,' + I.b64, alt:'Imagen o croquis', style:'max-height:70px;max-width:120px;border:1px solid #ccc;border-radius:4px'}) : null,
+    h('label',{class:'btn sm',for:id,style:'cursor:pointer'}, I ? 'Cambiar imagen' : 'Agregar imagen'),
+    h('input',{type:'file',id,accept:'image/*',style:'position:absolute;width:1px;height:1px;opacity:0',onchange:subir}),
+    I ? h('button',{class:'btn sm',onclick:quitar,text:'Quitar'}) : null);
+}
 function vistaProc(){
   const k = S.cur, p = k.proc;
   if (!p) return h('div',{class:'qs'}, h('p',{class:'sub',text:'El procedimiento usa los mismos pasos del listado y los controles críticos del catálogo del área.'}), h('div',{}, h('button',{class:'btn pri',disabled:!iaOk()||!!S.busy,onclick:generarProc,text:'Generar procedimiento'})));
   const d = h('div',{class:'doc'});
   d.append(h('h3',{text:'1. Objetivo'}), h('p',{text:p.objetivo||D.base.objetivo}));
-  d.append(h('h3',{text:'5 Paso a paso'}), h('ol',{}, ...p.pasos.map(x=>h('li',{text:x.t}))));
+  d.append(h('h3',{text:'5 Paso a paso'}), h('p',{class:'sub',text:'Puedes agregar una foto o croquis a cada paso y a cada actividad post. Sale en la columna IMAGEN - CROQUIS del procedimiento.'}),
+    h('ol',{}, ...p.pasos.map(x=>h('li',{}, h('div',{text:x.t}), botonCroquis('paso:' + x.n)))));
+  d.append(h('h3',{text:'5.1 Actividades post mantenimiento'}), h('ol',{}, ...D.base.post.map(([t],i)=>h('li',{}, h('div',{text:t}), botonCroquis('post:' + i)))));
   for (const r of p.rf_tablas){
     d.append(h('h3',{text:r.codigo+' '+r.titulo}));
     if (r.sin_catalogo) d.append(h('p',{class:'note w',text:'Este RF no tiene controles críticos en el catálogo todavía: complétalos con SIGO-G-012.'}));
@@ -1680,7 +1704,7 @@ async function bajarMiperOficial(){
 const X = s => String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 function run(t, o={}){ return `<w:r><w:rPr>${o.b?'<w:b/>':''}${o.u?'<w:u w:val="single"/>':''}${o.color?`<w:color w:val="${o.color}"/>`:''}<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="${(o.size||11)*2}"/></w:rPr><w:t xml:space="preserve">${X(t)}</w:t></w:r>`; }
 function para(t, o={}){
-  const ppr = `<w:pPr>${o.style?`<w:pStyle w:val="${o.style}"/>`:''}${o.num?'':''}<w:spacing w:before="${o.before||0}" w:after="${o.after==null?60:o.after}"/>${o.ind?`<w:ind w:left="${o.ind}" w:hanging="${o.hang||0}"/>`:''}${o.jc?`<w:jc w:val="${o.jc}"/>`:''}${o.pb?'<w:pageBreakBefore/>':''}</w:pPr>`;
+  const ppr = `<w:pPr>${o.style?`<w:pStyle w:val="${o.style}"/>`:''}${o.keep?'<w:keepNext/>':''}<w:spacing w:before="${o.before||0}" w:after="${o.after==null?60:o.after}"/>${o.ind?`<w:ind w:left="${o.ind}" w:hanging="${o.hang||0}"/>`:''}${o.jc?`<w:jc w:val="${o.jc}"/>`:''}${o.pb?'<w:pageBreakBefore/>':''}</w:pPr>`;
   const runs = Array.isArray(t) ? t.map(x=>typeof x==='string'?run(x,o):run(x.t,{...o,...x})).join('') : run(t,o);
   return `<w:p>${ppr}${runs}</w:p>`;
 }
@@ -1711,7 +1735,7 @@ function bajarProc(){
   if (p){ p.codigo = k.codigo || p.codigo; p.titulo = k.titulo || p.titulo; p.revision = String(Number(k.revision)||0); }
   // imágenes de los anexos (mismas que la guía MH-0001)
   const IMGS = []; let imgId = 10;
-  const img = (nombre, anchoCm, alto) => { const I = (window.IMG_PROC||{})[nombre]; if (!I) return para('[Falta imagen: '+nombre+']',{color:'595959'});
+  const img = (nombre, anchoCm, alto, I0) => { const I = I0 || (window.IMG_PROC||{})[nombre]; if (!I) return para('[Falta imagen: '+nombre+']',{color:'595959'});
     let rid = 'rIdI_' + nombre; if (!IMGS.find(x => x[0] === nombre)) IMGS.push([nombre, I]);
     let cx = Math.round(anchoCm * 360000), cy = Math.round(cx * I.h / I.w); if (alto){ cy = Math.round(alto * 360000); cx = Math.round(cy * I.w / I.h); }
     const id = ++imgId;
@@ -1744,8 +1768,9 @@ function bajarProc(){
   x += H1('4. DEFINICIONES Y ABREVIATURAS') + tbl([2600,8000],[['Término','Definición'],...B.definiciones.map(([t,d])=>[{t,b:true},d]),...DEF_ELEC],{head:'gray'});
   // 5
   // 5 (formato ME-0060): descripción de la tarea con columna para imagen o croquis
-  const CROQ = [7000,3600], croquis = filas => tbl(CROQ,[['DESCRIPCIÓN DE LA TAREA','IMAGEN - CROQUIS'],...filas.map(f=>[{xml:f,top:1},''])],{head:'black'});
-  const sub = t => para(t,{b:true,before:120,after:40});
+  const CQ = k.croquis || {}, fotoCq = clave => { const I = CQ[clave]; if (!I) return ''; const n = 'croquis_' + clave.replace(/\W/g,'_'); const alto = Math.min(8, 5.8 * I.h / I.w); return {xml:`<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr>${img(n, 5.8, I.h / I.w * 5.8 > 8 ? alto : 0, I)}</w:p>`}; };
+  const CROQ = [7000,3600], croquis = filas => tbl(CROQ,[['DESCRIPCIÓN DE LA TAREA','IMAGEN - CROQUIS'],...filas.map(([f,cl])=>[{xml:f,top:1},fotoCq(cl)])],{head:'black'});
+  const sub = t => para(t,{b:true,before:120,after:40,keep:true});
   x += H1('5. DESARROLLO DE LA ACTIVIDAD');
   x += sub('Puntos de bloqueo') + para(B.bloqueo_intro);
   for (const b of p.bloqueo) x += tbl([2200,3400,2800,2200],[['ÁREA DE TRABAJO','EQUIPOS A BLOQUEAR','TAG EQUIPOS','SALA ELÉCTRICA'],...b.filas.map((f,i)=>[{t:i?'':b.area,b:true},f[0],f[1]||'[completar TAG]',f[2]])],{head:'black'});
@@ -1754,8 +1779,8 @@ function bajarProc(){
   const R = p.recursos, caja = (t,l)=>({top:1, xml: para(t,{b:true,after:40}) + (l.length?l:['[completar]']).map(i=>bullet(i,{sym:'✓',size:10,ind:300})).join('')});
   x += tbl([5300,5300],[[caja('INSUMOS',R.insumos),caja('HERRAMIENTAS',R.herramientas)],[caja('EQUIPOS DE APOYO',R.equipos_apoyo),caja('REPUESTOS',R.repuestos)],[caja('ELEMENTOS DE PROTECCIÓN PERSONAL',[...new Set([...B.epp_base,...R.epp])]),caja('EQUIPOS DE PROTECCIÓN PERSONAL ESPECÍFICOS',R.epp_especificos)]]);
   x += sub('Actividades previas al mantenimiento') + para('Antes de ejecutar el trabajo se deben realizar las siguientes tareas:') + B.previas.map(([t,d])=>para(t,{b:true,before:60,after:20})+para(d,{jc:'both'})).join('');
-  x += sub('Paso a paso de la actividad') + croquis(p.pasos.map(s=>para(s.n+'  '+s.t,{size:10,ind:500,hang:500,after:20})));
-  x += H2('5.1 ACTIVIDADES POST MANTENIMIENTO.') + B.post.map(([t,d])=>para(t,{b:true,before:120,after:40}) + croquis([para(d,{size:10,jc:'both'})])).join('');
+  x += sub('Paso a paso de la actividad') + croquis(p.pasos.map(s=>[para(s.n+'  '+s.t,{size:10,ind:500,hang:500,after:20}),'paso:'+s.n]));
+  x += H2('5.1 ACTIVIDADES POST MANTENIMIENTO.') + B.post.map(([t,d],i)=>para(t,{b:true,before:120,after:40,keep:true}) + croquis([[para(d,{size:10,jc:'both'}),'post:'+i]])).join('');
   // 6 (formato ME-0060): una fila por tarea con sus peligros y controles, sacada de la MIPER
   x += H1('6. PELIGROS, RIESGOS Y CONTROLES.');
   const tareas = (k.listado && k.listado.tareas) || [];

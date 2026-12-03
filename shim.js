@@ -86,8 +86,22 @@ css.textContent = `
 #kxLogin button{width:100%;margin-top:18px;padding:11px;border:0;border-radius:8px;background:#c2410c;color:#fff;font:600 15px Inter,system-ui,sans-serif;cursor:pointer}
 #kxLogin button:disabled{opacity:.6} #kxLogin .er{color:#b91c1c;font-size:13px;margin-top:10px;min-height:1em}
 #kxLogin a{color:#c2410c;font-size:13px;cursor:pointer;display:inline-block;margin-top:14px}
-#kxBar{position:fixed;right:12px;bottom:12px;z-index:9000;display:flex;gap:8px;font:13px Inter,system-ui,sans-serif}
-#kxBar button{padding:7px 12px;border-radius:8px;border:1px solid #d6d2c8;background:#fff;color:#1d1d1b;cursor:pointer}
+#kxBar{position:relative;margin-top:auto;padding-top:12px;border-top:1px solid #243142;font:13px Inter,system-ui,sans-serif}
+#kxBar .kxCta{all:unset;box-sizing:border-box;width:100%;display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:9px;cursor:pointer;color:#DDE3EA}
+#kxBar .kxCta:hover,#kxBar .kxCta[aria-expanded="true"]{background:#1C2735}
+#kxBar .kxCta:focus-visible{outline:2px solid #FDBA74;outline-offset:2px}
+#kxBar .kxCta svg{flex:none;opacity:.85}
+#kxBar .kxCta .kxTx{min-width:0;flex:1;display:flex;flex-direction:column}
+#kxBar .kxCta b{font-weight:600;color:#fff}
+#kxBar .kxCta small{font-size:11.5px;opacity:.65;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#kxBar .kxCta .kxCh{transition:transform .15s}
+#kxBar .kxCta[aria-expanded="true"] .kxCh{transform:rotate(180deg)}
+#kxBar .kxMenu{position:absolute;left:0;right:0;bottom:calc(100% + 6px);z-index:60;display:flex;flex-direction:column;gap:2px;padding:6px;border-radius:12px;background:#1C2735;border:1px solid #2C3A4C;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+#kxBar .kxMenu[hidden]{display:none}
+#kxBar .kxMenu button{all:unset;box-sizing:border-box;padding:10px 12px;border-radius:8px;cursor:pointer;color:#DDE3EA;font-size:13.5px}
+#kxBar .kxMenu button:hover,#kxBar .kxMenu button:focus-visible{background:#243142;color:#fff}
+#kxBar .kxMenu button.kxSalir{color:#FDA29B}
+#kxBar .kxMenu hr{border:0;border-top:1px solid #2C3A4C;margin:4px 2px}
 #kxAdm{position:fixed;inset:0;z-index:9500;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;padding:16px;font:14px/1.5 Inter,system-ui,sans-serif}
 #kxAdm .bx{width:100%;max-width:560px;max-height:90vh;overflow:auto;background:#fff;border-radius:14px;padding:24px;color:#1d1d1b}
 #kxAdm table{width:100%;border-collapse:collapse;margin:10px 0} #kxAdm td,#kxAdm th{border-bottom:1px solid #eee;padding:6px 4px;text-align:left;font-size:13px}
@@ -160,10 +174,23 @@ function entrar(){ document.getElementById('kxLogin')?.remove(); document.getEle
 function barra(){
   document.getElementById('kxBar')?.remove();
   const b = el('div', { id: 'kxBar' });
-  if (yo.admin) b.append(el('button', { text: 'Usuarios', onclick: panelUsuarios }));
-  b.append(el('button', { text: 'Cambiar contraseña', onclick: panelClave }));
-  b.append(el('button', { text: 'Salir (' + yo.email + ')', onclick: () => salir(false) }));
-  (document.querySelector('nav.side') || document.body).appendChild(b);
+  const menu = el('div', { class: 'kxMenu', id: 'kxMenu', role: 'menu', hidden: '' });
+  const cta = el('button', { type: 'button', class: 'kxCta', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-controls': 'kxMenu', title: yo.email });
+  cta.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>'
+    + '<span class="kxTx"><b>Ajustes de cuenta</b><small></small></span>'
+    + '<svg class="kxCh" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>';
+  cta.querySelector('small').textContent = yo.email;
+  const abrir = (si) => { menu.hidden = !si; cta.setAttribute('aria-expanded', si ? 'true' : 'false'); };
+  const op = (txt, fn, cls) => el('button', { type: 'button', role: 'menuitem', class: cls || '', text: txt, onclick: () => { abrir(false); fn(); } });
+  if (yo.admin) menu.append(op('Usuarios', () => panelUsuarios()));
+  menu.append(op('Cambiar contraseña', panelClave), el('hr'), op('Cerrar sesión', () => salir(false), 'kxSalir'));
+  cta.addEventListener('click', () => abrir(menu.hidden));
+  b.append(menu, cta);
+  if (!barra.ok) { barra.ok = 1;
+    document.addEventListener('click', e => { const m = document.getElementById('kxMenu'); if (m && !m.hidden && !e.target.closest('#kxBar')) { m.hidden = true; document.querySelector('#kxBar .kxCta')?.setAttribute('aria-expanded', 'false'); } });
+    document.addEventListener('keydown', e => { const m = document.getElementById('kxMenu'); if (e.key === 'Escape' && m && !m.hidden) { m.hidden = true; const c = document.querySelector('#kxBar .kxCta'); c?.setAttribute('aria-expanded', 'false'); c?.focus(); } }); }
+  const poner = () => (document.querySelector('nav.side') || document.body).appendChild(b);
+  if (!document.querySelector('nav.side') && document.readyState === 'loading') document.addEventListener('DOMContentLoaded', poner, { once: true }); else poner();
 }
 async function panelUsuarios(recien){
   document.getElementById('kxAdm')?.remove();

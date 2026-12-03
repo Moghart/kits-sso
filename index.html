@@ -3,7 +3,7 @@
 <meta name="robots" content="noindex,nofollow">
 <style id="kxHide">body>*:not(#kxLogin){visibility:hidden}</style>
 <script>window.KITSSO_API = "https://script.google.com/macros/s/AKfycbwcSuYYfxo0bbSlAdjBjUzMQgeGX3YmbDp4SG_INcmQHPqI3-2CF9RQIQvne8NVPyyjTQ/exec";</script>
-<script src="shim.js?v=a34b03f9"></script>
+<script src="shim.js?v=af7a7124"></script>
 </head><body>
 <title>Kits SSO</title>
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -47,6 +47,7 @@ nav.side{flex:1 1 230px;max-width:100%;background:var(--nav);color:var(--nav-ink
 .navlist button:hover{background:#1C2735}
 .side .foot{margin-top:auto;font-size:12px;color:var(--nav-sub);line-height:1.5}
 .side .foot button{all:unset;cursor:pointer;color:#FDBA74;font-weight:600}
+@media (min-width:821px){nav.side{position:sticky;top:0;align-self:flex-start;height:100vh;height:100dvh;overflow-y:auto}}
 main{flex:999 1 560px;min-width:0;padding-block:28px;padding-left:clamp(16px,3vw,40px);padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:20px}
 h1{font-family:var(--f-display);font-size:30px;letter-spacing:-.4px;margin:2px 0 0;text-wrap:balance}
 h2{font-size:17px;margin:0}
@@ -59,6 +60,10 @@ h2{font-size:17px;margin:0}
 .btn.pri{background:var(--accent);color:var(--accent-ink);border-color:transparent}
 .btn:disabled{opacity:.55;cursor:default}
 .btn.sm{height:32px;padding:0 10px;font-size:13px}
+.volver{all:unset;box-sizing:border-box;align-self:flex-start;display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:6px 12px 6px 8px;margin:-8px 0 -8px -8px;border-radius:9px;cursor:pointer;color:var(--muted);font-weight:600;font-size:13.5px}
+.volver:hover{background:var(--panel);color:var(--ink)}
+.volver:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.volver span{font-size:16px;line-height:1}
 label.f{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:600;min-width:0}
 input.in,textarea.in,select.in{border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--bg);font-weight:400;min-width:0;width:100%}
 textarea.in{resize:vertical;line-height:1.55}
@@ -130,8 +135,10 @@ table.t td.c{text-align:center;font-variant-numeric:tabular-nums}
   nav.side.abierta .navlist{display:flex;margin-top:10px}
   nav.side.abierta .foot{display:block;margin-top:8px}
   .navlist button{padding:11px 12px}
-  nav.side.abierta #kxBar{display:flex;position:static;flex-wrap:wrap;gap:8px;margin:12px 0 4px;padding-top:12px;border-top:1px solid #243142}
-  nav.side #kxBar button{flex:1 1 auto;min-height:42px;background:#1C2735;color:#DDE3EA;border-color:#2C3A4C}
+  nav.side.abierta #kxBar{display:block;margin:12px 0 4px}
+  nav.side #kxBar .kxCta{min-height:48px}
+  nav.side #kxBar .kxMenu{position:static;margin-bottom:6px;box-shadow:none}
+  nav.side #kxBar .kxMenu button{min-height:44px}
   main{flex:1 1 auto;padding:18px 16px 32px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));gap:16px}
 }
 @media (max-width:640px){
@@ -203,7 +210,7 @@ const $main = document.getElementById('main');
   const cerrar = () => { side.classList.remove('abierta'); mb.setAttribute('aria-expanded','false'); mb.lastChild.textContent = 'Menú'; };
   mb.addEventListener('click', () => { const ab = side.classList.toggle('abierta'); mb.setAttribute('aria-expanded', ab ? 'true' : 'false'); mb.lastChild.textContent = ab ? 'Cerrar' : 'Menú'; });
   document.getElementById('nav').addEventListener('click', e => { if (e.target.closest('button')) cerrar(); });
-  side.addEventListener('click', e => { if (e.target.closest('#kxBar button')) cerrar(); });
+  side.addEventListener('click', e => { if (e.target.closest('#kxBar .kxMenu button')) cerrar(); });
   const CORTOS = /^(N°|P|C|VEP|Nivel|Nivel residual|R\/NR|Dotación|RF|Declarado por BERLIAM)$/;
   function etiquetar(){
     for (const t of $main.querySelectorAll('table.t')){
@@ -304,7 +311,44 @@ function renderNav(){
   const items = [['panel','Panel','Kits del contrato'],['nueva','Actividad nueva','Crear kit desde cero'],['biblioteca','Biblioteca','Riesgos de fatalidad y controles'],['nofatales','Riesgos no fatales','Higiene, ergonomía y entorno'],['contrato','Datos del contrato','Teléfonos y firmantes'],['revisar','Revisar documentos','MIPER y procedimientos existentes'],['aprendizaje','Aprendizaje','Lo que la app ha aprendido']];
   for (const [v,l,s] of items) nav.append(h('button', { 'aria-current': (S.view === v || (S.view==='kit' && v === (S.cur && S.cur.revisado ? 'revisar' : 'nueva'))) ? 'page' : null, onclick: () => { if (v==='nueva') nuevaActividad(); else go(v); } }, h('span',{text:l}), h('small',{text:s})));
 }
+/* ---------- historial: el botón atrás del navegador/celular navega dentro de la app ---------- */
+const NAV = { clave: null, idx: 0, restaurando: false };
+function claveNav(){ return S.view + '|' + (S.view === 'kit' ? (S.step + '|' + (S.cur && S.cur.id || '')) : ''); }
+function sincronizarHistorial(){
+  const c = claveNav(); if (c === NAV.clave) return;
+  const st = { kx: 1, view: S.view, step: S.step, tab: S.tab, cid: S.view === 'kit' && S.cur ? S.cur.id : null };
+  try {
+    if (NAV.clave === null || NAV.restaurando){ st.idx = NAV.idx; history.replaceState(st, ''); }
+    else { st.idx = ++NAV.idx; history.pushState(st, ''); }
+  } catch (_) {}
+  NAV.clave = c; NAV.restaurando = false;
+}
+addEventListener('popstate', async ev => {
+  const st = ev.state; if (!st || !st.kx) return;
+  if (S.busy){ NAV.clave = null; NAV.idx = Math.max(NAV.idx, 1); try { history.pushState({ kx: 1, view: S.view, step: S.step, tab: S.tab, cid: S.cur && S.cur.id, idx: NAV.idx }, ''); } catch (_) {} NAV.clave = claveNav(); S.aviso = 'Espera a que termine el proceso en curso (o presiona Detener) antes de volver.'; render(); return; }
+  NAV.idx = st.idx || 0; NAV.restaurando = true; S.err = null;
+  if (st.view !== 'inicio' && !S.empresa) S.empresa = 'berliam';
+  if (st.view === 'kit'){
+    if (!(S.cur && S.cur.id === st.cid)){
+      const k = S.kits.find(x => x.id === st.cid);
+      if (!k){ go('panel'); NAV.restaurando = false; return; }
+      await abrir(k); NAV.restaurando = true;
+    }
+    S.step = st.step || S.step; if (st.tab) S.tab = st.tab; go('kit'); NAV.restaurando = false; return;
+  }
+  go(st.view || 'panel'); NAV.restaurando = false;
+});
+function volverAtras(){
+  if (history.state && history.state.kx && history.state.idx > 0) { history.back(); return; }
+  if (S.view === 'kit' && S.step > 1 && !(S.cur && S.cur.revisado)) { S.step--; render(); return; }
+  go('panel');
+}
 function render(){
+  render0(); sincronizarHistorial();
+  if (S.view !== 'panel' && S.view !== 'inicio' && !$main.querySelector('.volver'))
+    $main.prepend(h('button', { class: 'volver', type: 'button', onclick: volverAtras, 'aria-label': 'Volver a la pantalla anterior' }, h('span', { 'aria-hidden': 'true', text: '←' }), ' Volver'));
+}
+function render0(){
   renderNav(); $main.textContent = '';
   const v = S.view;
   if (v === 'inicio') return vInicio();

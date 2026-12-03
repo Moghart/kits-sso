@@ -539,18 +539,28 @@ async function repararArchivosKit(k){
 }
 /* Una vez: revisa todos los kits que guardan mapa o fotos, repara lo que se pueda y avisa lo que no. */
 let reparandoTodo = false;
+/* Aviso fijo mientras se reparan archivos, para que nadie cierre ni recargue la página a medias. */
+const avisaCierre = e => { e.preventDefault(); e.returnValue = ''; return ''; };
+function avisoReparando(txt){
+  let el = document.getElementById('kxReparando');
+  if (!txt){ if (el) el.remove(); window.removeEventListener('beforeunload', avisaCierre); return; }
+  if (!el){ el = document.createElement('div'); el.id = 'kxReparando'; el.setAttribute('role','status'); el.style.cssText = 'position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:70;background:#B54708;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;font-weight:600;box-shadow:0 4px 14px rgba(0,0,0,.3);max-width:92vw;text-align:center'; document.body.appendChild(el); window.addEventListener('beforeunload', avisaCierre); }
+  el.textContent = txt;
+}
 async function repararTodosLosKits(){
   if (reparandoTodo || !db) return; reparandoTodo = true;
   try { if (localStorage.getItem('kx-reparo-b64-v1')) return; } catch {}
   const msgs = [];
+  const lista = S.kits.filter(k0 => k0._partes && (k0._partes.mapaB64 || k0._partes.croquis)); let i0 = 0;
   try {
-    for (const k0 of [...S.kits]){
-      if (!k0._partes || !(k0._partes.mapaB64 || k0._partes.croquis)) continue;
+    for (const k0 of lista){
+      i0++; if (document.getElementById('kxReparando')) avisoReparando('Reparando archivos dañados (' + i0 + ' de ' + lista.length + '). No cierres ni recargues la página.');
       const k = JSON.parse(JSON.stringify(k0)), partes = {};
       for (const parte of ['mapaB64', 'croquis']){ const n = k._partes[parte]; if (!n) continue;
         const ds = await Promise.all(Array.from({ length: n }, (_, i) => db.doc('kitpartes/' + k.id + '__' + parte + '__' + i).get()));
         try { k[parte] = JSON.parse(ds.map(d => (d.exists && d.data().s) || '').join('')); partes[parte] = true; } catch {} }
       const R = await repararArchivosKit(k); if (!R.reparados.length && !R.perdidos.length && !R.marcados) continue;
+      avisoReparando('Reparando archivos dañados (' + i0 + ' de ' + lista.length + '). No cierres ni recargues la página.');
       const doc = JSON.parse(JSON.stringify(k0));
       for (const parte of Object.keys(partes)){
         const v = k[parte]; if (v == null || (parte === 'croquis' && !Object.keys(v).length)){ delete doc._partes[parte]; continue; }
@@ -562,8 +572,9 @@ async function repararTodosLosKits(){
       if (R.reparados.length || R.perdidos.length) msgs.push((k.titulo || k.codigo || 'Kit') + ': ' + (R.reparados.length ? 'reparado ' + R.reparados.join(', ') : '') + (R.reparados.length && R.perdidos.length ? '; ' : '') + (R.perdidos.length ? 'no se pudo recuperar ' + R.perdidos.join(', ') + ' (vuelve a subirlo)' : ''));
     }
     try { localStorage.setItem('kx-reparo-b64-v1', '1'); } catch {}
+    avisoReparando(null);
     if (msgs.length){ S.aviso = 'Revisé los archivos guardados en los kits. ' + msgs.join(' · '); render(); }
-  } catch (e) { reparandoTodo = false; }
+  } catch (e) { reparandoTodo = false; avisoReparando(null); }
 }
 window.kxRepararB64 = repararB64; window.kxRepararTodos = repararTodosLosKits;
 window.kxSinRC = sinRC; window.kxFilaSinRC = filaSinRC; window.kxMigrarRC = migrarRC;

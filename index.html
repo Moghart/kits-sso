@@ -108,6 +108,7 @@ table.t td.c{text-align:center;font-variant-numeric:tabular-nums}
 .emp b{font-family:var(--f-display);font-size:20px}
 .kitrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
 .kitrow:first-child{border-top:0}
+.chips{display:inline-flex;flex-wrap:wrap;gap:6px}
 @media (max-width:640px){.kitrow{grid-template-columns:minmax(0,1fr)}}
 .doc h3{font-size:13px;margin:14px 0 4px;text-transform:uppercase}
 .doc p,.doc li{font-size:13px;line-height:1.55}
@@ -163,6 +164,7 @@ table.t td.c{text-align:center;font-variant-numeric:tabular-nums}
   table.t td:not([data-l]) .btn{width:100%}
   .emp{min-height:0;padding:16px}
   .kitrow .row .btn{flex:1 1 auto}
+  .kitrow .chips{flex:1 1 100%}
   /* tablas como tarjetas: cada fila es un bloque con el nombre de la columna arriba del dato */
   .tw{overflow:visible;border:0;border-radius:0}
   table.t{min-width:0;font-size:14px}
@@ -403,7 +405,8 @@ function vPanel(){
   else if (!S.kits.length) lista.append(h('p',{class:'sub',text:'Todavía no hay kits. Crea el primero con "Crear kit nuevo": describe la actividad y la app arma el listado de tareas.'}));
   else for (const k of S.kits){
     const ft = datosTerreno(k).filter(x => !x.valor).length;
-    const est = k.proc && ft ? ['Faltan ' + ft + ' datos de terreno','w'] : k.proc ? ['Kit completo','g'] : k.miper ? ['MIPER lista','w'] : k.aprobado ? ['Listado aprobado','w'] : k.listado ? ['Listado por revisar','n'] : ['Borrador','n'];
+    const est = k.proc ? ['Procedimiento listo','g'] : k.miper ? ['MIPER lista','w'] : k.aprobado ? ['Listado aprobado','w'] : k.listado ? ['Listado por revisar','n'] : ['Borrador','n'];
+    const est2 = k.proc ? (ft ? ['Faltan ' + ft + ' datos de terreno','w'] : null) : k.miper ? ['Sin procedimiento','n'] : null;
     if (S.editKit === k.id){
       const ti = h('input',{type:'text',value:k.titulo||'','aria-label':'Nombre de la actividad',style:'flex:2;min-width:180px'});
       const co = h('input',{type:'text',value:k.codigo||'','aria-label':'Código del procedimiento',style:'flex:1;min-width:150px'});
@@ -426,7 +429,7 @@ function vPanel(){
       ? h('div',{class:'row'}, h('span',{class:'sub',style:'color:var(--bad,#b3261e)',text:'¿Borrar este kit? No se puede deshacer.'}),
           h('button',{class:'btn sm',onclick:()=>{S.borrarKit=null;render();},text:'Cancelar'}),
           h('button',{class:'btn sm',style:'background:#b3261e;color:#fff;border-color:#b3261e',onclick:()=>borrarKit(k),text:'Sí, borrar'}))
-      : h('div',{class:'row'}, h('span',{class:'chip '+est[1],text:est[0]}),
+      : h('div',{class:'row'}, h('span',{class:'chips'}, h('span',{class:'chip '+est[1],text:est[0]}), est2 && h('span',{class:'chip '+est2[1],text:est2[0]})),
           h('button',{class:'btn sm',disabled:!!S.abriendo,onclick:()=>abrir(k),text:S.abriendo===k.id?'Abriendo…':'Abrir'}),
           h('button',{class:'btn sm',title:'Cambiar nombre o código. Para corregir tareas, MIPER o procedimiento usa Abrir.',onclick:()=>{S.editKit=k.id;S.borrarKit=null;render();},text:'Editar'}),
           h('button',{class:'btn sm',onclick:()=>{S.borrarKit=k.id;S.editKit=null;render();},text:'Borrar'}));

@@ -419,9 +419,19 @@ function vPanel(){
     h('div',{class:'dashbar',role:'img','aria-label':cuenta.proc + ' de ' + cuenta.todos + ' kits con procedimiento'}, ...[['proc','var(--ok)'],['miper','var(--warn)'],['listado','var(--accent-text)'],['borrador','var(--line)']].filter(([id]) => cuenta[id]).map(([id, col]) => h('i',{style:'width:' + (100 * cuenta[id] / cuenta.todos) + '%;background:' + col}))),
     h('p',{class:'sub',text:Math.round(100 * cuenta.proc / cuenta.todos) + '% de los kits ya tiene procedimiento. Toca un número para ver solo esos kits.'})) : null;
   const lista = h('div',{class:'card'}, h('h2',{text:filtro === 'todos' ? 'Kits guardados' : 'Kits guardados: ' + ETAPAS.find(e => e[0] === filtro)[1].toLowerCase()}));
+  const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const ORDEN = { recientes: ['Más recientes primero', (a,b) => (b.actualizado||'').localeCompare(a.actualizado||'')], antiguos: ['Más antiguos primero', (a,b) => (a.actualizado||'').localeCompare(b.actualizado||'')], codigo: ['Código (A-Z)', (a,b) => String(a.codigo||'~').localeCompare(String(b.codigo||'~'), 'es', { numeric: true })], nombre: ['Nombre (A-Z)', (a,b) => String(a.titulo||'').localeCompare(String(b.titulo||''), 'es', { numeric: true })], etapa: ['Etapa (más avanzados primero)', (a,b) => ETAPAS.findIndex(e => e[0] === etapa(a)) - ETAPAS.findIndex(e => e[0] === etapa(b)) || (b.actualizado||'').localeCompare(a.actualizado||'')] };
+  const orden = ORDEN[S.ordenKits] ? S.ordenKits : 'recientes';
+  const sinRes = h('p',{class:'sub',style:'display:none',text:'Ningún kit coincide con la búsqueda.'});
+  const filtrarFilas = () => { const q = norm(S.buscarKits).split(/\s+/).filter(Boolean); let vis = 0;
+    for (const r of lista.querySelectorAll('.kitrow[data-busca]')){ const ok = q.every(w => r.dataset.busca.includes(w)); r.style.display = ok ? '' : 'none'; if (ok) vis++; }
+    sinRes.style.display = vis || !q.length ? 'none' : ''; };
+  if (S.kits.length) lista.append(h('div',{class:'row kitbusca'},
+    h('input',{type:'search',class:'in',value:S.buscarKits||'',placeholder:'Buscar por nombre, código o equipo','aria-label':'Buscar kits',style:'flex:2 1 220px;min-width:0',oninput:e=>{ S.buscarKits = e.target.value; filtrarFilas(); },onfocus:()=>{ S.buscarFoco = true; },onblur:()=>{ S.buscarFoco = false; }}),
+    h('select',{class:'in','aria-label':'Ordenar kits',style:'flex:1 1 180px;min-width:0',onchange:e=>{ S.ordenKits = e.target.value; render(); }}, ...Object.entries(ORDEN).map(([v,[t]]) => h('option',{value:v,selected:v === orden,text:t})))), sinRes);
   if (!db) lista.append(h('p',{class:'sub',text:'Los kits se guardan cuando abres la app desde claude.ai.'}));
   else if (!S.kits.length) lista.append(h('p',{class:'sub',text:'Todavía no hay kits. Crea el primero con "Crear kit nuevo": describe la actividad y la app arma el listado de tareas.'}));
-  else for (const k of S.kits.filter(x => filtro === 'todos' || etapa(x) === filtro)){
+  else for (const k of S.kits.filter(x => filtro === 'todos' || etapa(x) === filtro).sort(ORDEN[orden][1])){
     const ft = datosTerreno(k).filter(x => !x.valor).length;
     const est = k.proc ? ['Procedimiento listo','g'] : k.miper ? ['MIPER lista','w'] : k.aprobado ? ['Listado aprobado','w'] : k.listado ? ['Listado por revisar','n'] : ['Borrador','n'];
     const est2 = k.proc ? (ft ? ['Faltan ' + ft + ' datos de terreno','w'] : null) : k.miper ? ['Sin procedimiento','n'] : null;
@@ -451,11 +461,13 @@ function vPanel(){
           h('button',{class:'btn sm',disabled:!!S.abriendo,onclick:()=>abrir(k),text:S.abriendo===k.id?'Abriendo…':'Abrir'}),
           h('button',{class:'btn sm',title:'Cambiar nombre o código. Para corregir tareas, MIPER o procedimiento usa Abrir.',onclick:()=>{S.editKit=k.id;S.borrarKit=null;render();},text:'Editar'}),
           h('button',{class:'btn sm',onclick:()=>{S.borrarKit=k.id;S.editKit=null;render();},text:'Borrar'}));
-    lista.append(h('div',{class:'kitrow'},
+    lista.append(h('div',{class:'kitrow','data-busca':norm([k.titulo, k.codigo, k.equipo, k.area, est[0], est2 && est2[0]].join(' '))},
       h('div',{style:'min-width:0'}, h('b',{text:k.titulo || 'Actividad sin título'}), h('div',{class:'sub',text:(k.codigo||'Sin código') + ' · ' + ((k.listado&&k.listado.tareas)||[]).length + ' tareas · ' + new Date(k.actualizado||Date.now()).toLocaleDateString('es-CL')})),
       acc));
   }
   $main.append(...(dash ? [dash] : []), flujo, lista);
+  filtrarFilas();
+  const bk = lista.querySelector('input[type=search]'); if (bk && S.buscarFoco){ bk.focus(); const n = bk.value.length; bk.setSelectionRange(n, n); }
 }
 async function borrarKit(k){
   try {

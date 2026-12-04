@@ -61,7 +61,7 @@ async function cargarPdfJs(){
   return pdfjs;
 }
 window.leerProcDoc = async function(buf, nombre){
-  let lineas = [];
+  let lineas = [], cabecera = '';
   if (/\.pdf$/i.test(nombre)){
     const lib = await cargarPdfJs();
     const doc = await lib.getDocument({ data: new Uint8Array(buf) }).promise;
@@ -75,11 +75,14 @@ window.leerProcDoc = async function(buf, nombre){
     const f = files.find(x => x[0] === 'word/document.xml'); if (!f) throw new Error('El archivo no es un .docx válido.');
     const x = P(new TextDecoder().decode(f[1]));
     for (const p of x.getElementsByTagName('w:p')) lineas.push([...p.getElementsByTagName('w:t')].map(t => t.textContent).join(''));
+    // El código propio del documento va en el encabezado; en el cuerpo pueden aparecer otros procedimientos citados como referencia.
+    for (const [n, d] of files) if (/^word\/header\d*\.xml$/.test(n)) cabecera += ' ' + [...P(new TextDecoder().decode(d)).getElementsByTagName('w:t')].map(t => t.textContent).join('');
   }
   lineas = lineas.map(l => l.replace(/\s+/g,' ').trim()).filter(Boolean);
   const texto = lineas.join('\n');
   const cuenta = {}; for (const m of texto.replace(/\s+/g,'').match(/VELTB-P-[A-Z0-9]+-[A-Z]{2,3}-\d{4}/g) || []){ const c = m.replace(/\s+/g,''); cuenta[c] = (cuenta[c]||0) + 1; }
-  const cod = (Object.entries(cuenta).sort((a,b) => b[1]-a[1])[0] || [''])[0];
+  const enCab = (cabecera.replace(/\s+/g,'').match(/VELTB-P-[A-Z0-9]+-[A-Z]{2,3}-\d{4}/) || [])[0];
+  const cod = enCab || (Object.entries(cuenta).sort((a,b) => b[1]-a[1])[0] || [''])[0];
   let rev = (texto.match(/Revisi[oó]n\s*(?:N[°º]\s*)?:?\s*(\d{1,2})\b/i) || [])[1];
   const iH = lineas.findIndex(l => /historial del cambio/i.test(l));
   if (iH >= 0){ const fin = lineas.findIndex((l, i) => i > iH && /tabla de contenido|^1\.?\s*objetivo/i.test(l)); const ns = lineas.slice(iH, fin > 0 ? fin : iH + 80).filter(l => /^\d{1,2}$/.test(l)).map(Number); if (ns.length) rev = Math.max(...ns); }

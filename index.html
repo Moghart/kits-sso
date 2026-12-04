@@ -109,6 +109,14 @@ table.t td.c{text-align:center;font-variant-numeric:tabular-nums}
 .kitrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
 .kitrow:first-child{border-top:0}
 .chips{display:inline-flex;flex-wrap:wrap;gap:6px}
+.dash{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.dash button{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;gap:4px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--bg);min-width:0}
+.dash button:hover{border-color:var(--accent-text)}.dash button:focus-visible{outline:2px solid var(--accent-text);outline-offset:2px}
+.dash button.on{border-color:var(--accent-text);box-shadow:inset 0 0 0 1px var(--accent-text)}
+.dash b{font-size:26px;line-height:1.1;font-variant-numeric:tabular-nums}.dash span{font-size:13px;color:var(--muted)}
+.dash .g b{color:var(--ok)}.dash .w b{color:var(--warn)}
+.dashbar{display:flex;height:8px;border-radius:999px;overflow:hidden;background:var(--bg);border:1px solid var(--line)}
+.dashbar i{display:block;height:100%}
 @media (max-width:640px){.kitrow{grid-template-columns:minmax(0,1fr)}}
 .doc h3{font-size:13px;margin:14px 0 4px;text-transform:uppercase}
 .doc p,.doc li{font-size:13px;line-height:1.55}
@@ -165,6 +173,7 @@ table.t td.c{text-align:center;font-variant-numeric:tabular-nums}
   .emp{min-height:0;padding:16px}
   .kitrow .row .btn{flex:1 1 auto}
   .kitrow .chips{flex:1 1 100%}
+  .dash{grid-template-columns:repeat(2,minmax(0,1fr))}.dash button:first-child{grid-column:1/-1}
   /* tablas como tarjetas: cada fila es un bloque con el nombre de la columna arriba del dato */
   .tw{overflow:visible;border:0;border-radius:0}
   table.t{min-width:0;font-size:14px}
@@ -400,10 +409,19 @@ function vPanel(){
   const flujo = h('div',{class:'card'}, h('h2',{text:'Cómo se crea un kit'}),
     h('ol',{class:'steps'}, ...['Describir la actividad','Listado con energías y RF','Visto bueno','MIPER y procedimiento','Descargar y firmar'].map((t,i)=>h('li',{text:(i+1)+'. '+t}))),
     h('p',{class:'sub',text:'La app arma el borrador con el criterio de la prevencionista del área. Un prevencionista lo revisa y lo firma antes de usarlo en terreno.'}));
-  const lista = h('div',{class:'card'}, h('h2',{text:'Kits guardados'}));
+  const ETAPAS = [['todos','Kits en total',''],['proc','Con procedimiento','g'],['miper','MIPER lista, sin procedimiento','w'],['listado','Con listado de tareas',''],['borrador','Borradores','']];
+  const etapa = k => k.proc ? 'proc' : k.miper ? 'miper' : (k.aprobado || k.listado) ? 'listado' : 'borrador';
+  const cuenta = { todos: S.kits.length, proc: 0, miper: 0, listado: 0, borrador: 0 };
+  for (const k of S.kits) cuenta[etapa(k)]++;
+  const filtro = S.filtroKits && cuenta[S.filtroKits] ? S.filtroKits : 'todos';
+  const dash = S.kits.length ? h('div',{class:'card'}, h('h2',{text:'Resumen de kits'}),
+    h('div',{class:'dash'}, ...ETAPAS.map(([id, t, c]) => h('button',{class:(c||'') + (filtro === id ? ' on' : ''),'aria-pressed':String(filtro === id),title:id === 'todos' ? 'Ver todos los kits' : 'Ver solo estos kits',onclick:()=>{ S.filtroKits = (id === filtro) ? 'todos' : id; render(); }}, h('b',{text:String(cuenta[id])}), h('span',{text:t})))),
+    h('div',{class:'dashbar',role:'img','aria-label':cuenta.proc + ' de ' + cuenta.todos + ' kits con procedimiento'}, ...[['proc','var(--ok)'],['miper','var(--warn)'],['listado','var(--accent-text)'],['borrador','var(--line)']].filter(([id]) => cuenta[id]).map(([id, col]) => h('i',{style:'width:' + (100 * cuenta[id] / cuenta.todos) + '%;background:' + col}))),
+    h('p',{class:'sub',text:Math.round(100 * cuenta.proc / cuenta.todos) + '% de los kits ya tiene procedimiento. Toca un número para ver solo esos kits.'})) : null;
+  const lista = h('div',{class:'card'}, h('h2',{text:filtro === 'todos' ? 'Kits guardados' : 'Kits guardados: ' + ETAPAS.find(e => e[0] === filtro)[1].toLowerCase()}));
   if (!db) lista.append(h('p',{class:'sub',text:'Los kits se guardan cuando abres la app desde claude.ai.'}));
   else if (!S.kits.length) lista.append(h('p',{class:'sub',text:'Todavía no hay kits. Crea el primero con "Crear kit nuevo": describe la actividad y la app arma el listado de tareas.'}));
-  else for (const k of S.kits){
+  else for (const k of S.kits.filter(x => filtro === 'todos' || etapa(x) === filtro)){
     const ft = datosTerreno(k).filter(x => !x.valor).length;
     const est = k.proc ? ['Procedimiento listo','g'] : k.miper ? ['MIPER lista','w'] : k.aprobado ? ['Listado aprobado','w'] : k.listado ? ['Listado por revisar','n'] : ['Borrador','n'];
     const est2 = k.proc ? (ft ? ['Faltan ' + ft + ' datos de terreno','w'] : null) : k.miper ? ['Sin procedimiento','n'] : null;
@@ -437,7 +455,7 @@ function vPanel(){
       h('div',{style:'min-width:0'}, h('b',{text:k.titulo || 'Actividad sin título'}), h('div',{class:'sub',text:(k.codigo||'Sin código') + ' · ' + ((k.listado&&k.listado.tareas)||[]).length + ' tareas · ' + new Date(k.actualizado||Date.now()).toLocaleDateString('es-CL')})),
       acc));
   }
-  $main.append(flujo, lista);
+  $main.append(...(dash ? [dash] : []), flujo, lista);
 }
 async function borrarKit(k){
   try {

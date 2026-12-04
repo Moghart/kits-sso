@@ -297,15 +297,17 @@ async function guardarKit(){
     // La MIPER y el procedimiento pueden pasar el máximo de 256 KB por documento: se guardan aparte, en trozos.
     // Solo se reescriben las partes que cambiaron, y los trozos van en paralelo (cada llamada al servidor tarda 1 a 2 s).
     const o = JSON.parse(JSON.stringify(S.cur)); o._partes = {}; const envios = [];
-    for (const parte of ['miper','proc','mapaB64','revisionExt','croquis']){
+    for (const parte of ['miper','proc','mapaB64','revisionExt','croquis','procExt']){
       if (!o[parte]) continue;
       const txt = JSON.stringify(o[parte]); const n = Math.ceil(txt.length / 80000); const clave = o.id + '__' + parte;
       if (PARTES_GUARDADAS[clave] !== txt){
-        for (let i = 0; i < n; i++) envios.push(db.doc('kitpartes/' + clave + '__' + i).set({ kit: o.id, parte, i, n, s: txt.slice(i*80000, (i+1)*80000) }));
+        // El procedimiento cargado puede ser un archivo de varios MB: sus trozos van de a 6 para no saturar el servidor.
+        if (parte === 'procExt') for (let i0 = 0; i0 < n; i0 += 6) await Promise.all(Array.from({ length: Math.min(6, n - i0) }, (_, j) => db.doc('kitpartes/' + clave + '__' + (i0 + j)).set({ kit: o.id, parte, i: i0 + j, n, s: txt.slice((i0 + j)*80000, (i0 + j + 1)*80000) })));
+        else for (let i = 0; i < n; i++) envios.push(db.doc('kitpartes/' + clave + '__' + i).set({ kit: o.id, parte, i, n, s: txt.slice(i*80000, (i+1)*80000) }));
         envios.push(Promise.resolve().then(() => { PARTES_GUARDADAS[clave] = txt; }));
       }
       o._partes[parte] = n;
-      if (parte === 'mapaB64') o.mapaB64 = null; else if (parte === 'croquis') o.croquis = null; else if (parte === 'revisionExt') o.revisionExt = { _aparte: true }; else if (parte === 'miper'){ o._mcodigos = [...new Set(o.miper.map(f => f.codigo))]; o.miper = { _aparte: true }; } else o.proc = { _aparte: true, bloqueo: o.proc.bloqueo || [] };
+      if (parte === 'procExt') o.procExt = { _aparte: true, nombre: o.procExt.nombre || '', fecha: o.procExt.fecha || '' }; else if (parte === 'mapaB64') o.mapaB64 = null; else if (parte === 'croquis') o.croquis = null; else if (parte === 'revisionExt') o.revisionExt = { _aparte: true }; else if (parte === 'miper'){ o._mcodigos = [...new Set(o.miper.map(f => f.codigo))]; o.miper = { _aparte: true }; } else o.proc = { _aparte: true, bloqueo: o.proc.bloqueo || [] };
     }
     await Promise.all(envios);
     await db.doc('kits/' + o.id).set(o);
@@ -410,7 +412,7 @@ function vPanel(){
     h('ol',{class:'steps'}, ...['Describir la actividad','Listado con energías y RF','Visto bueno','MIPER y procedimiento','Descargar y firmar'].map((t,i)=>h('li',{text:(i+1)+'. '+t}))),
     h('p',{class:'sub',text:'La app arma el borrador con el criterio de la prevencionista del área. Un prevencionista lo revisa y lo firma antes de usarlo en terreno.'}));
   const ETAPAS = [['todos','Kits en total',''],['proc','Con procedimiento','g'],['miper','MIPER lista, sin procedimiento','w'],['listado','Con listado de tareas',''],['borrador','Borradores','']];
-  const etapa = k => k.proc ? 'proc' : k.miper ? 'miper' : (k.aprobado || k.listado) ? 'listado' : 'borrador';
+  const etapa = k => (k.proc || k.procExt) ? 'proc' : k.miper ? 'miper' : (k.aprobado || k.listado) ? 'listado' : 'borrador';
   const cuenta = { todos: S.kits.length, proc: 0, miper: 0, listado: 0, borrador: 0 };
   for (const k of S.kits) cuenta[etapa(k)]++;
   const filtro = S.filtroKits && cuenta[S.filtroKits] ? S.filtroKits : 'todos';
@@ -433,8 +435,8 @@ function vPanel(){
   else if (!S.kits.length) lista.append(h('p',{class:'sub',text:'Todavía no hay kits. Crea el primero con "Crear kit nuevo": describe la actividad y la app arma el listado de tareas.'}));
   else for (const k of S.kits.filter(x => filtro === 'todos' || etapa(x) === filtro).sort(ORDEN[orden][1])){
     const ft = datosTerreno(k).filter(x => !x.valor).length;
-    const est = k.proc ? ['Procedimiento listo','g'] : k.miper ? ['MIPER lista','w'] : k.aprobado ? ['Listado aprobado','w'] : k.listado ? ['Listado por revisar','n'] : ['Borrador','n'];
-    const est2 = k.proc ? (ft ? ['Faltan ' + ft + ' datos de terreno','w'] : null) : k.miper ? ['Sin procedimiento','n'] : null;
+    const est = k.proc ? ['Procedimiento listo','g'] : k.procExt ? ['Procedimiento cargado','g'] : k.miper ? ['MIPER lista','w'] : k.aprobado ? ['Listado aprobado','w'] : k.listado ? ['Listado por revisar','n'] : ['Borrador','n'];
+    const est2 = k.proc ? (ft ? ['Faltan ' + ft + ' datos de terreno','w'] : null) : k.procExt ? null : k.miper ? ['Sin procedimiento','n'] : null;
     if (S.editKit === k.id){
       const ti = h('input',{type:'text',value:k.titulo||'','aria-label':'Nombre de la actividad',style:'flex:2;min-width:180px'});
       const co = h('input',{type:'text',value:k.codigo||'','aria-label':'Código del procedimiento',style:'flex:1;min-width:150px'});
@@ -1226,7 +1228,8 @@ function botonCroquis(clave){
 }
 function vistaProc(){
   const k = S.cur, p = k.proc;
-  if (!p) return h('div',{class:'qs'}, h('p',{class:'sub',text:'El procedimiento usa los mismos pasos del listado y los controles críticos del catálogo del área.'}), h('div',{}, h('button',{class:'btn pri',disabled:!iaOk()||!!S.busy,onclick:generarProc,text:'Generar procedimiento'})));
+  const ext = cajaProcExt();
+  if (!p) return h('div',{}, ext, h('div',{class:'qs'}, h('p',{class:'sub',text:k.procExt ? 'También puedes pedirle a la app que redacte su versión con los mismos pasos del listado, para compararla con la tuya.' : 'El procedimiento usa los mismos pasos del listado y los controles críticos del catálogo del área.'}), h('div',{}, h('button',{class:'btn ' + (k.procExt ? '' : 'pri'),disabled:!iaOk()||!!S.busy,onclick:generarProc,text:'Generar procedimiento con la app'}))));
   const d = h('div',{class:'doc'});
   d.append(h('h3',{text:'1. Objetivo'}), h('p',{text:p.objetivo||D.base.objetivo}));
   d.append(h('h3',{text:'5 Paso a paso'}), h('p',{class:'sub',text:'Puedes agregar una foto o croquis a cada paso y a cada actividad post. Sale en la columna IMAGEN - CROQUIS del procedimiento.'}),
@@ -1239,7 +1242,80 @@ function vistaProc(){
     d.append(h('ul',{}, ...r.medidas.map(m=>h('li',{text:m})), ...r.preventivos.map(c=>h('li',{}, h('b',{text:c.cod+': '+c.nombre}), c.erosion&&c.erosion.length?h('div',{class:'ero',text:'Erosión: '+c.erosion.slice(0,3).join(' · ')+(c.erosion.length>3?' …':'')}):null)), ...r.mitigadores.map(c=>h('li',{}, h('b',{text:c.cod+': '+c.nombre})))));
   }
   d.append(h('h3',{text:'Anexo E.C.F'}), h('p',{text:p.ecf.join(' · ')||'—'}));
-  return h('div',{}, h('div',{class:'row between'}, h('p',{class:'sub',text:'Vista resumida. La descarga incluye todas las secciones del formato VELTB.'}), h('button',{class:'btn sm',disabled:!iaOk()||!!S.busy,onclick:generarProc,text:'Volver a redactar'})), d);
+  return h('div',{}, ext, h('div',{class:'row between'}, h('p',{class:'sub',text:'Vista resumida. La descarga incluye todas las secciones del formato VELTB.'}), h('button',{class:'btn sm',disabled:!iaOk()||!!S.busy,onclick:generarProc,text:'Volver a redactar'})), d);
+}
+
+/* ---------- procedimiento hecho por fuera ----------
+   Se guarda el archivo original con el kit (parte 'procExt'; el campo b64 no pasa por la limpieza RC→RF)
+   y la app saca de él reglas generales de redacción que quedan en prueba en Aprendizaje (aplica: proc). */
+const PROC_EXT_MAX = 5 * 1024 * 1024;
+const extProcExt = n => (String(n || '').match(/\.(docx|pdf)$/i) || ['.docx'])[0].toLowerCase();
+function cajaProcExt(){
+  const k = S.cur, e = k.procExt;
+  const inp = h('input',{type:'file',id:'fprocext',accept:'.docx,.pdf',style:'position:absolute;width:1px;height:1px;opacity:0',onchange:ev=>{ const f = ev.target.files[0]; ev.target.value = ''; if (f) cargarProcExt(f); }});
+  const subir = (txt, pri) => h('label',{class:'btn sm' + (pri ? ' pri' : ''),for:'fprocext',style:'display:inline-flex;align-items:center;cursor:pointer' + (S.busy ? ';pointer-events:none;opacity:.5' : '')}, txt);
+  if (!e) return h('div',{class:'card',style:'margin-bottom:12px;background:var(--bg)'},
+    h('div',{class:'eyebrow',text:'¿Ya lo hiciste por fuera?'}), h('h3',{style:'margin:0',text:'Cargar un procedimiento hecho fuera de la app'}),
+    h('p',{class:'sub',text:'Sube el Word o PDF del procedimiento de este kit. Queda guardado con el kit, el Panel lo muestra como "Procedimiento cargado" y la app aprende de él cómo deben quedar los procedimientos.'}),
+    h('div',{class:'row'}, subir('Subir procedimiento (.docx o .pdf)', true), inp));
+  const reglas = e.reglas || [];
+  return h('div',{class:'card',style:'margin-bottom:12px;background:var(--bg)'},
+    h('div',{class:'row between'}, h('div',{style:'min-width:0'}, h('div',{class:'eyebrow',text:'Procedimiento cargado'}), h('h3',{style:'margin:0;overflow-wrap:anywhere',text:e.nombre || 'Procedimiento'}),
+      h('div',{class:'sub',text:[e.codigo, e.revision != null ? 'Revisión ' + e.revision : '', (e.quien ? 'subido por ' + e.quien : 'subido') + ' el ' + new Date(e.fecha || Date.now()).toLocaleDateString('es-CL')].filter(Boolean).join(' · ')})),
+      h('span',{class:'chip g',text:'Procedimiento cargado'})),
+    e.aviso ? h('p',{class:'note w',text:e.aviso}) : null,
+    reglas.length ? h('div',{}, h('p',{class:'sub',style:'margin:0 0 4px',text:'Lo que la app aprendió de este procedimiento (queda en prueba en Aprendizaje y ya se usa al redactar los próximos):'}), h('ul',{style:'margin:0'}, ...reglas.map(r => h('li',{text:r}))))
+      : h('p',{class:'sub',text:e.aprendio ? 'Este procedimiento no dejó reglas nuevas: ya calza con lo que la app sabe.' : 'La app todavía no aprende de este procedimiento' + (iaOk() ? '. Pulsa "Aprender de este procedimiento".' : ' porque el asistente de IA no está disponible.')}),
+    h('div',{class:'row'},
+      h('button',{class:'btn sm',disabled:!downloads||!e.b64,onclick:()=>{ const u = deB64Seguro(e.b64); if (u) guardarArchivo(nombreBase() + '_procedimiento_cargado' + extProcExt(e.nombre), u); },text:'Descargar el archivo'}),
+      e.texto ? h('button',{class:'btn sm',disabled:!iaOk()||!!S.busy,onclick:()=>aprenderDeProcExt(e.aprendio),text:e.aprendio ? 'Aprender de nuevo' : 'Aprender de este procedimiento'}) : null,
+      subir('Reemplazar archivo'), inp,
+      S.quitarProcExt === k.id
+        ? h('button',{class:'btn sm',style:'background:#b3261e;color:#fff;border-color:#b3261e',onclick:async()=>{ S.quitarProcExt = null; k.procExt = null; await guardar(); S.aviso = 'Se quitó el procedimiento cargado. Lo aprendido sigue en Aprendizaje.'; render(); },text:'Sí, quitar'})
+        : h('button',{class:'btn sm',onclick:()=>{ S.quitarProcExt = k.id; render(); },text:'Quitar'})));
+}
+async function cargarProcExt(f){
+  const k = S.cur; S.err = null;
+  if (!/\.(docx|pdf)$/i.test(f.name)){ S.err = 'El procedimiento debe ser un archivo .docx o .pdf.'; render(); return; }
+  if (f.size > PROC_EXT_MAX){ S.err = 'El archivo pesa ' + (f.size / 1048576).toFixed(1) + ' MB y el máximo es 5 MB. Guárdalo con las imágenes comprimidas o como PDF y vuelve a subirlo.'; render(); return; }
+  S.busy = { t: 'Leyendo el procedimiento' }; render();
+  let PR;
+  try { const buf = await f.arrayBuffer(); PR = await window.leerProcDoc(buf, f.name); PR.b64 = aB64(new Uint8Array(buf)); }
+  catch (e){ S.busy = null; S.err = 'No pude leer el archivo (' + (e.message || 'error') + '). Revisa que se abra bien en Word o en un lector de PDF.'; render(); return; }
+  S.busy = null;
+  const aviso = PR.codigo && k.codigo && PR.codigo !== String(k.codigo).trim() ? 'El archivo dice ' + PR.codigo + ' y el kit es ' + k.codigo + '. Revisa que sea el procedimiento correcto.' : (PR.lineas.length < 15 ? 'Se leyó muy poco texto del archivo (¿es un PDF escaneado?). Queda guardado, pero la app aprende poco de él.' : '');
+  k.procExt = { nombre: f.name, b64: PR.b64, texto: PR.texto.slice(0, 120000), codigo: PR.codigo || '', revision: PR.revision, rfs: PR.rfs, fecha: new Date().toISOString(), quien: quienSoy(), aviso, reglas: [], aprendio: false };
+  S.quitarProcExt = null; await guardar(); S.aviso = 'Procedimiento cargado y guardado con el kit.'; render();
+  aprenderDeProcExt(false);
+}
+async function aprenderDeProcExt(repetir){
+  const k = S.cur, e = k && k.procExt; if (!e || !e.texto || !sample || !iaOk()) return;
+  const tareas = ((k.listado && k.listado.tareas) || []).map(t => t.n + '. ' + t.tarea + (t.rf && t.rf.length ? ' [' + t.rf.join(', ') + ']' : '')).join('\n');
+  const app = k.proc ? JSON.stringify({ objetivo: k.proc.objetivo, pasos: (k.proc.pasos || []).map(x => x.t), rf: (k.proc.rf_tablas || []).map(r => ({ codigo: r.codigo, riesgos: r.riesgos, medidas: r.medidas })), recursos: k.proc.recursos, ecf: k.proc.ecf, evaluacion: k.proc.evaluacion }).slice(0, 30000) : '';
+  const ya = APR.filter(a => (a.aplica || []).includes('proc') && a.estado !== 'descartada').map(a => '- ' + a.texto).join('\n');
+  const prompt = `Eres el registro de aprendizaje de una app que redacta procedimientos de trabajo (formato VELTB de BERLIAM, mantenimiento en Codelco DRT, riesgos de fatalidad RF según SIGO-G-012). Un prevencionista subió un procedimiento hecho fuera de la app para el kit "${k.titulo}" (${k.codigo || 'sin código'}). Ese procedimiento es la referencia de cómo deben quedar. Tu trabajo es sacar enseñanzas generales para que los próximos procedimientos que redacte la app queden así.
+
+Tareas del kit en la app:
+${tareas || '(sin listado)'}
+${app ? '\nVersión que había redactado la app (compárala con la del prevencionista: lo que hizo distinto es lo que más enseña):\n' + app + '\n' : ''}
+Procedimiento del prevencionista (texto extraído del archivo, puede venir desordenado):
+<<<
+${e.texto.slice(0, 60000)}
+>>>
+${ya ? '\nReglas que la app ya tiene (no las repitas):\n' + ya + '\n' : ''}
+Escribe entre 0 y 6 reglas cortas (máximo 2 frases cada una), generales y aplicables a futuros procedimientos del área: cómo redactar el paso a paso, el nivel de detalle, las medidas por RF, los recursos y EPP, el bloqueo, las secciones y el estilo. No menciones este kit, su código, TAG, nombres de personas ni datos puntuales. Si el procedimiento no enseña nada nuevo, devuelve la lista vacía.
+Responde SOLO con JSON: {"reglas":["…"]}`;
+  S.busy = { t: 'Aprendiendo del procedimiento cargado' }; render();
+  try {
+    await iaLista();
+    const r = await sample.json(prompt, { modelTier: 'default' });
+    const reglas = (Array.isArray(r && r.reglas) ? r.reglas : []).map(x => String(x || '').trim()).filter(Boolean).slice(0, 6);
+    for (const texto of reglas) await guardarApr({ texto, aplica: ['proc'], autor: e.quien || quienSoy(), estado: 'prueba', origen: (k.codigo || k.titulo) + ' · procedimiento cargado' + (e.nombre ? ' (' + e.nombre + ')' : ''), creado: new Date().toISOString() });
+    e.reglas = repetir ? [...new Set([...(e.reglas || []), ...reglas])] : reglas; e.aprendio = true;
+    S.busy = null; await guardar();
+    S.aviso = reglas.length ? 'La app aprendió ' + reglas.length + (reglas.length === 1 ? ' regla' : ' reglas') + ' de tu procedimiento. Quedan en prueba en Aprendizaje.' : 'Tu procedimiento no dejó reglas nuevas: ya calza con lo que la app sabe.';
+  } catch (er){ S.busy = null; const t = errTexto(er); if (t) S.err = 'El procedimiento quedó guardado, pero la app no pudo aprender de él ahora. ' + t; }
+  render();
 }
 
 /* ---------- ficha de datos de terreno ---------- */
@@ -1834,6 +1910,7 @@ async function bajarKitCompleto(){
     COLECTOR.push([nombreBase() + '_mapa_SIGO-F-011.xlsx', mb || await mapaOficialKit(k)]);
     await bajarMiperOficial();
     if (k.proc) bajarProc();
+    const pe = k.procExt && deB64Seguro(k.procExt.b64); if (pe) COLECTOR.push([nombreBase() + '_procedimiento_cargado' + extProcExt(k.procExt.nombre), pe]);
     bajarTraz();
   } catch (e) { S.err = 'No se pudo armar el kit completo (' + (e.message||'error') + ').'; }
   const lista = COLECTOR; COLECTOR = null;
@@ -1842,7 +1919,7 @@ async function bajarKitCompleto(){
   for (const [n, d] of lista) files.push([n, d instanceof Blob ? new Uint8Array(await d.arrayBuffer()) : d]);
   S.busy = null; render();
   await guardarArchivo(nombreBase() + '_kit_completo.zip', zip(files, 'application/zip'));
-  if (!k.proc){ S.aviso = 'El zip no trae el procedimiento porque este kit aún no lo tiene. Abre la pestaña Procedimiento, pulsa "Generar procedimiento" y vuelve a descargar el kit completo.'; render(); }
+  if (!k.proc && !k.procExt){ S.aviso = 'El zip no trae el procedimiento porque este kit aún no lo tiene. Abre la pestaña Procedimiento, pulsa "Generar procedimiento" y vuelve a descargar el kit completo.'; render(); }
 }
 function bajarMiper(){
   const k = S.cur; if (bloqueoDescarga(k)) return;

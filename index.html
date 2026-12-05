@@ -729,6 +729,7 @@ function errTexto(e){
   if (c === 'rate_limited') return 'Se alcanzó el límite de uso por ahora. Espera unos minutos y vuelve a intentarlo.';
   if (c === 'invalid_json') return 'La respuesta vino incompleta. Vuelve a intentarlo; si se repite, acorta la descripción.';
   if (c === 'prompt_too_large') return 'La actividad tiene demasiadas tareas para un paso. Divide la actividad en dos kits.';
+  if (/^api_4/.test(c||'')) return 'El servicio de IA rechazó la solicitud (' + c + (e.detalle ? ': ' + e.detalle : '') + '). Lo más común es que la cuenta de Anthropic se quedó sin créditos o llegó a su límite de gasto mensual: avisa al administrador para que lo revise en platform.claude.com (Billing / Limits).';
   return 'No se pudo completar el análisis (' + (c || 'error') + '). Vuelve a intentarlo.';
 }
 

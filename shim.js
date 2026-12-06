@@ -18,7 +18,6 @@ function call(fn, ...args){
       if (m === 'SIN_CLAVE') throw { code: 'sin_clave', message: m };
       if (m === 'LIMITE') throw { code: 'rate_limited', message: m };
       if (m === 'PROMPT_GRANDE') throw { code: 'prompt_too_large', message: m };
-      if (/^TOPE\|/.test(m)) throw { code: 'tope', message: m, detalle: m.split('|')[1] || '' };
       const IA = { SIN_SALDO: 'sin_saldo', CLAVE_INVALIDA: 'clave_invalida', SIN_PERMISO: 'sin_permiso', SIN_MODELO: 'sin_modelo', SATURADO: 'saturado' };
       if (IA[m]) throw { code: IA[m], message: m };
       const [m0, det] = String(m).split('|');  // el servidor nuevo agrega '|<mensaje de Anthropic>' a los API_4xx

@@ -3,7 +3,7 @@
 <meta name="robots" content="noindex,nofollow">
 <style id="kxHide">body>*:not(#kxLogin){visibility:hidden}</style>
 <script>window.KITSSO_API = "https://script.google.com/macros/s/AKfycbwcSuYYfxo0bbSlAdjBjUzMQgeGX3YmbDp4SG_INcmQHPqI3-2CF9RQIQvne8NVPyyjTQ/exec";</script>
-<script src="shim.js?v=af7a7124"></script>
+<script src="shim.js?v=99857b82"></script>
 </head><body>
 <title>Kits SSO</title>
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -833,7 +833,6 @@ function errTexto(e){
   if (c === 'cancelled') return null;
   if (IA_GRAVE[c] || (/^api_4/.test(c||'') && c !== 'api_413')){ const cod = IA_GRAVE[c] || 'SIN_SALDO'; S.ia = Object.assign({}, S.ia || {}, { ok: false, codigo: cod, detalle: e.detalle || '', desde: (S.ia && !S.ia.ok && S.ia.desde) || new Date().toISOString() }); IA_T = Date.now(); setTimeout(() => revisarIA(), 0);
     return 'La IA no está disponible ahora (' + (MOTIVO_IA[cod] || 'sin créditos') + '). No se cambió nada y la app sigue funcionando sin IA.'; }
-  if (c === 'tope') return 'Llegaste al tope diario de usos de IA' + (e.detalle ? ' (' + e.detalle + ')' : '') + '. La app sigue funcionando sin IA y el tope se renueva mañana.';
   if (c === 'ia_caida') return null;
   if (c === 'saturado') return 'El servicio de IA está saturado en este momento. No se guardó nada a medias; espera unos minutos y vuelve a intentarlo.';
   if (c === 'miper_incompleta') return 'La IA no devolvió peligros para todas las tareas (' + (e.tareas||[]).join(', ') + '). No se guardó la MIPER para que no quede incompleta. Vuelve a generarla; si se repite, avisa al administrador.';

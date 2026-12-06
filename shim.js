@@ -18,6 +18,7 @@ function call(fn, ...args){
       if (m === 'SIN_CLAVE') throw { code: 'sin_clave', message: m };
       if (m === 'LIMITE') throw { code: 'rate_limited', message: m };
       if (m === 'PROMPT_GRANDE') throw { code: 'prompt_too_large', message: m };
+      if (/^TOPE\|/.test(m)) throw { code: 'tope', message: m, detalle: m.split('|')[1] || '' };
       const IA = { SIN_SALDO: 'sin_saldo', CLAVE_INVALIDA: 'clave_invalida', SIN_PERMISO: 'sin_permiso', SIN_MODELO: 'sin_modelo', SATURADO: 'saturado' };
       if (IA[m]) throw { code: IA[m], message: m };
       const [m0, det] = String(m).split('|');  // el servidor nuevo agrega '|<mensaje de Anthropic>' a los API_4xx
@@ -62,6 +63,14 @@ sample.json = async (input, opts) => {
   try { return JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); } catch { throw { code: 'invalid_json', text }; }
 };
 sample.limits = async () => ({ images: false });
+/* Pedidos en lote (mitad de precio). Si el servidor es antiguo y no los conoce, la app pide uno por uno como antes. */
+const aJSON = text => { const t = String(text||'').replace(/^\s*```(?:json)?/i, '').replace(/```\s*$/, ''); return JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); };
+let LOTE_OK = null;
+sample.lote = {
+  async disponible(){ if (LOTE_OK === null){ try { const r = await T('iaLoteInfo'); LOTE_OK = !!(r && r.ok); } catch (e) { LOTE_OK = false; } } return LOTE_OK; },
+  async crear(prompts, tier){ const r = await T('iaLoteCrear', prompts, tier || 'default'); return r.id; },
+  async ver(id){ const r = await T('iaLoteVer', id); if (r && r.estado === 'listo') r.r = (r.r || []).map(x => { if (!x || x.error) return { error: (x && x.error) || 'sin_respuesta' }; try { return { json: aJSON(x.text) }; } catch (e) { return { error: 'invalid_json' }; } }); return r; }
+};
 /* Estado de la IA en el servidor (saldo, clave, caídas). Si el servidor es antiguo y no lo conoce, devuelve null. */
 sample.estado = async (forzar) => { try { return await T('estadoIA', !!forzar); } catch (e) { if (e && e.message === 'Función desconocida.') return null; throw e; } };
 

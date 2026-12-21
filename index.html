@@ -739,12 +739,16 @@ async function armarListadoSinIA(origen){
   await guardar(); render();
 }
 /* MIPER sin IA: peligros, P×C, medidas y jerarquía de las tareas más parecidas ya evaluadas, y una fila por cada RF del listado. */
+/* La MIPER respeta los RF que el prevencionista dejó en cada tarea del listado: si quitó un RF, sus filas no entran
+   (antes entraban igual y sincronizarRF lo volvía a poner en la tarea). Las filas sin RF (caídas al mismo nivel, cortes, etc.) quedan. */
+function rfDeFila(f){ const m = String((f && f.codigo) || '').match(/_R[CF](\d\d)(_|$)/); return m ? 'RF' + m[1] : null; }
+function soloRFdelListado(filas, t){ const ok = new Set((t && t.rf) || []); return (filas || []).filter(f => { const r = rfDeFila(f); return !r || ok.has(r); }); }
 async function generarMiperSinIA(){
   const k = S.cur; S.err = null;
   if (!(await conBib('Armando la MIPER con peligros ya evaluados'))){ render(); return; }
   const X = window.kxSinIA, filas = [], conf = {};
   const ctx = (k.titulo || '') + ' ' + (k.equipo || ''), ctxTexto = ctx + ' ' + (k.area || '') + ' ' + k.listado.tareas.map(t => t.tarea).join(' ');
-  for (const t of k.listado.tareas){ const r = X.sugerirFilas(t, { ctx, ctxTexto }); conf[t.n] = r.conf; for (const f of r.filas) filas.push(f); }
+  for (const t of k.listado.tareas){ const r = X.sugerirFilas(t, { ctx, ctxTexto }); conf[t.n] = r.conf; for (const f of soloRFdelListado(r.filas, t)) filas.push(f); }
   k.entornoTarea = {}; k.miper = construirMiper(filas); sincronizarRF(k); k.efectoRespuestas = {}; k.confMiper = conf;
   for (const [q, v] of Object.entries(k.respuestas || {})) if (v && v.trim()) k.efectoRespuestas[q] = 'Sin IA: revisa a mano si esta respuesta cambia alguna fila.';
   k.miperIA = { completa: true, sinIA: true, fecha: new Date().toISOString() }; S.step = 3; S.tab = 'miper';
@@ -971,7 +975,7 @@ async function generarMiper(solo){
 function aplicarMiperIA(k, res, solo){
   const filas = [], entT = {}, efecto = {};
   for (const x of res || []){ const r = x && x.json; if (!r) continue;
-    for (const f of r.filas || []) if (solo.includes(String(f.tarea_n))) filas.push(f);
+    for (const f of r.filas || []) if (solo.includes(String(f.tarea_n)) && soloRFdelListado([f], k.listado.tareas.find(t => String(t.n) === String(f.tarea_n))).length) filas.push(f);
     for (const y of r.respuestas_aplicadas || []) if (y && y.pregunta) efecto[String(y.pregunta)] = String(y.cambio||'');
     for (const y of r.entorno || []) if (y && y.tarea_n != null) entT[String(y.tarea_n)] = { ruido: y.ruido !== false, sol: y.sol !== false }; }
   const ok = solo.filter(n => filas.some(f => String(f.tarea_n) === String(n)));

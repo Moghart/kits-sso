@@ -271,7 +271,7 @@ const rfAmbito = (r, f) => f === 'todos' ? true : f === 'declarados' ? !!r.decla
   [db, sample, downloads] = await Promise.all(['db','sample','downloads'].map(n => window.claude.use(n).catch(() => null)));
   if (db) db.collection('catalogo_rf').onSnapshot(snap => { for (const d of snap.docs){ const v = d.data(); if (v && v.codigo && Array.isArray(v.preventivos)) D.rfcat[v.codigo] = { ...v, titulo: v.nombre, editado: v.editado || 'db' }; } rfNombres(); if (S.view === 'biblioteca') render(); }, () => {});
   if (db) db.collection('peligros_nf').onSnapshot(snap => { NF = {}; for (const d of snap.docs){ const v = d.data(); if (v && v.codigo) NF[d.id] = v; } aplicarNF(); if (S.view === 'nofatales') render(); }, () => {});
-  if (db) db.collection('config').onSnapshot(snap => { const d = snap.docs.find(x => x.id === 'contrato'); S.contrato = d ? d.data() : null; if (S.view === 'contrato') render(); }, () => {});
+  if (db) db.collection('config').onSnapshot(snap => { const d = snap.docs.find(x => x.id === 'contrato'); S.contrato = d ? d.data() : null; S.contratoListo = true; if (S.view === 'contrato' || S.view === 'panel') render(); }, () => {});
   if (db) db.collection('correcciones').onSnapshot(snap => { CORR = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a,b) => (b.fecha||'').localeCompare(a.fecha||'')); if (S.view === 'aprendizaje') render(); }, () => {});
   if (db) db.collection('aprendizajes').onSnapshot(snap => { APR = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a,b) => (b.creado||'').localeCompare(a.creado||'')); if (S.view === 'aprendizaje') render(); }, () => {});
   if (db) db.collection('kits').onSnapshot(snap => { S.kits = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a,b) => (b.actualizado||'').localeCompare(a.actualizado||'')); if (S.view === 'panel') render(); setTimeout(repararTodosLosKits, 3000); try { migrarRC(); } catch (e) {} }, () => {});
@@ -409,10 +409,29 @@ function vInicio(){
 }
 
 /* ---------- panel ---------- */
+/* Pide en el Panel el "Confeccionado por" de las disciplinas que faltan (por ejemplo MH), para que la portada salga completa. */
+function pedirConfDisc(){
+  if (S.ocultarConfDisc || !db || !S.contratoListo) return null;   // sin el contrato cargado, guardar pisaría teléfonos y firmantes
+  const c = contratoBase(); const faltan = DISCIPLINAS.filter(([d]) => !String(c.confDisc[d].nombre||'').trim());
+  if (!faltan.length) return null;
+  const card = h('div',{class:'card',style:'border:2px solid var(--accent)'}, h('div',{class:'eyebrow',text:'Falta un dato para la portada'}),
+    h('h2',{text:'¿Quién confecciona los procedimientos de ' + faltan.map(([d,l]) => l.toLowerCase() + ' (' + d + ')').join(' y de ') + '?'}),
+    h('p',{class:'sub',text:'Va con nombre y cargo en "Confeccionado por" de la portada de cada procedimiento con ese código. Se guarda una vez y queda para todos. Se puede cambiar después en Datos del contrato.'}));
+  const ins = faltan.map(([d, l]) => { const n = h('input',{class:'in',placeholder:'Nombre','aria-label':'Confecciona ' + l + ': nombre'}), g = h('input',{class:'in',placeholder:'Cargo / función','aria-label':'Confecciona ' + l + ': cargo'});
+    card.append(h('div',{class:'grid2'}, h('div',{style:'font-weight:600;font-size:13px;display:flex;align-items:center;min-height:41px',text:d + ' · ' + l}), n, g)); return [d, n, g]; });
+  const ok = h('span',{class:'sub',role:'status'});
+  card.append(h('div',{class:'row',style:'justify-content:flex-end'}, ok, h('button',{class:'btn',onclick:()=>{ S.ocultarConfDisc = true; render(); },text:'Ahora no'}),
+    h('button',{class:'btn pri',onclick:async()=>{ const c2 = contratoBase(); let n = 0;
+      for (const [d, a, b] of ins) if (a.value.trim()){ c2.confDisc[d] = { nombre: a.value.trim(), cargo: b.value.trim() }; n++; }
+      if (!n){ ok.textContent = 'Escribe al menos un nombre.'; return; }
+      try { await db.doc('config/contrato').set(JSON.parse(JSON.stringify(c2))); S.contrato = c2; S.aviso = 'Guardado: desde ahora sale en la portada de esos procedimientos.'; render(); } catch(e){ S.err = 'No se pudo guardar (' + (e.code||'error') + ').'; render(); } },text:'Guardar'})));
+  return card;
+}
 function vPanel(){
   $main.append(h('div',{class:'row between'},
     h('div',{}, h('div',{class:'eyebrow',text:'Mantenimiento · Chancado Primario y Correas · Contrato 4600031257'}), h('h1',{text:'Kits del contrato'})),
     h('div',{class:'row'}, h('label',{class:'btn',for:'fmapa',style:'display:inline-flex;align-items:center;cursor:pointer'},'Cargar mapa de procesos (.xlsx)'), h('input',{type:'file',id:'fmapa',accept:'.xlsx',style:'position:absolute;width:1px;height:1px;opacity:0',onchange:e=>cargarMapa(e.target.files[0])}), h('button',{class:'btn pri', onclick:nuevaActividad, text:'Crear kit nuevo'}))), ...banner());
+  { const pc = pedirConfDisc(); if (pc) $main.append(pc); }
   const flujo = h('div',{class:'card'}, h('h2',{text:'Cómo se crea un kit'}),
     h('ol',{class:'steps'}, ...['Describir la actividad','Listado con energías y RF','Visto bueno','MIPER y procedimiento','Descargar y firmar'].map((t,i)=>h('li',{text:(i+1)+'. '+t}))),
     h('p',{class:'sub',text:'La app arma el borrador con el criterio de la prevencionista del área. Un prevencionista lo revisa y lo firma antes de usarlo en terreno.'}));

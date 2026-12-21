@@ -758,6 +758,8 @@ function tareasBajasSeguro(k){ try { return window.kxSinIA ? tareasBajas(k) : []
 function tareasBajas(k){ const c = k.confMiper || {}; return Object.keys(c).filter(n => c[n] < window.kxSinIA.PAR.baja && k.listado.tareas.some(t => t.n === n)); }
 async function generarProcSinIA(){
   const k = S.cur; S.err = null;
+  // La biblioteca se carga recién al armar listado o MIPER; un kit creado en "Revisar documentos" llega aquí sin ella.
+  if (!(await conBib('Armando el procedimiento'))){ render(); return; }
   const rfs = [...new Set(k.listado.tareas.flatMap(t => t.rf))].sort();
   k.proc = armarProc(window.kxSinIA.armarProc(k), rfs); k.proc.sinIA = true; S.tab = 'proc';
   await guardar(); render();

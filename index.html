@@ -1440,7 +1440,7 @@ function botonCroquis(clave){
 function vistaProc(){
   const k = S.cur, p = k.proc;
   const ext = cajaProcExt();
-  if (!p) return h('div',{}, ext, h('div',{class:'qs'}, h('p',{class:'sub',text:k.procExt ? 'También puedes pedirle a la app que redacte su versión con los mismos pasos del listado, para compararla con la tuya.' : 'El procedimiento usa los mismos pasos del listado y los controles críticos del catálogo del área.'}), h('div',{}, h('button',{class:'btn ' + (k.procExt ? '' : 'pri'),disabled:!!S.busy,onclick:generarProcSinIA,text:'Armar procedimiento'}))));
+  if (!p) return h('div',{}, cajaMiperExt(), ext, h('div',{class:'qs'}, h('p',{class:'sub',text:k.procExt ? 'También puedes pedirle a la app que redacte su versión con los mismos pasos del listado, para compararla con la tuya.' : 'El procedimiento usa los mismos pasos del listado y los controles críticos del catálogo del área.'}), h('div',{}, h('button',{class:'btn ' + (k.procExt ? '' : 'pri'),disabled:!!S.busy,onclick:generarProcSinIA,text:'Armar procedimiento'}))));
   const d = h('div',{class:'doc'});
   d.append(h('h3',{text:'1. Objetivo'}), h('p',{text:p.objetivo||D.base.objetivo}));
   d.append(h('h3',{text:'5 Paso a paso'}), h('p',{class:'sub',text:'Puedes agregar una foto o croquis a cada paso y a cada actividad post. Sale en la columna IMAGEN - CROQUIS del procedimiento.'}),
@@ -1453,7 +1453,7 @@ function vistaProc(){
     d.append(h('ul',{}, ...r.medidas.map(m=>h('li',{text:m})), ...r.preventivos.map(c=>h('li',{}, h('b',{text:c.cod+': '+c.nombre}), c.erosion&&c.erosion.length?h('div',{class:'ero',text:'Erosión: '+c.erosion.slice(0,3).join(' · ')+(c.erosion.length>3?' …':'')}):null)), ...r.mitigadores.map(c=>h('li',{}, h('b',{text:c.cod+': '+c.nombre})))));
   }
   d.append(h('h3',{text:'Anexo E.C.F'}), h('p',{text:p.ecf.join(' · ')||'—'}));
-  return h('div',{}, ext, h('div',{class:'row between'}, h('p',{class:'sub',text:'Vista resumida. La descarga incluye todas las secciones del formato VELTB.'}), h('div',{class:'row'}, iaOk() && !k.loteIA ? h('button',{class:'btn sm',disabled:!!S.busy,title:'Gasta créditos de IA',onclick:()=>generarProc(true),text:'Mejorar redacción con IA'}) : null, h('button',{class:'btn sm',disabled:!!S.busy,onclick:generarProcSinIA,text:'Volver a armar'}))), d);
+  return h('div',{}, cajaMiperExt(), ext, h('div',{class:'row between'}, h('p',{class:'sub',text:'Vista resumida. La descarga incluye todas las secciones del formato VELTB.'}), h('div',{class:'row'}, iaOk() && !k.loteIA ? h('button',{class:'btn sm',disabled:!!S.busy,title:'Gasta créditos de IA',onclick:()=>generarProc(true),text:'Mejorar redacción con IA'}) : null, h('button',{class:'btn sm',disabled:!!S.busy,onclick:generarProcSinIA,text:'Volver a armar'}))), d);
 }
 
 /* ---------- procedimiento hecho por fuera ----------
@@ -1461,6 +1461,31 @@ function vistaProc(){
    y la app saca de él reglas generales de redacción que quedan en prueba en Aprendizaje (aplica: proc). */
 const PROC_EXT_MAX = 5 * 1024 * 1024;
 const extProcExt = n => (String(n || '').match(/\.(docx|pdf)$/i) || ['.docx'])[0].toLowerCase();
+/* MIPER corregida a mano en Excel, dentro del mismo kit: reemplaza la MIPER y el listado del kit por los del archivo, tal como vienen, y arma el procedimiento desde ella. */
+function cajaMiperExt(){
+  const k = S.cur, e = k.miperExt;
+  const inp = h('input',{type:'file',id:'fmiperext',accept:'.xlsm,.xlsx',style:'position:absolute;width:1px;height:1px;opacity:0',onchange:ev=>{ const f = ev.target.files[0]; ev.target.value = ''; if (f) cargarMiperExt(f); }});
+  return h('div',{class:'card',style:'margin-bottom:12px;background:var(--bg)'},
+    h('div',{class:'eyebrow',text:'¿Corregiste la MIPER en Excel?'}), h('h3',{style:'margin:0',text:'Armar el procedimiento desde tu MIPER corregida'}),
+    h('p',{class:'sub',text:'Sube el SIGO-F-006 (.xlsm o .xlsx) de este kit. La MIPER del kit se reemplaza por la tuya tal como viene, y el procedimiento se arma con sus tareas, peligros, medidas y RF.' + (e ? ' Última cargada: ' + e.nombre + ' · ' + new Date(e.fecha || Date.now()).toLocaleDateString('es-CL') + '.' : '')}),
+    h('div',{class:'row'}, h('label',{class:'btn sm' + (k.proc ? '' : ' pri'),for:'fmiperext',style:'display:inline-flex;align-items:center;cursor:pointer' + (S.busy ? ';pointer-events:none;opacity:.5' : '')}, e ? 'Subir otra MIPER corregida' : 'Subir MIPER corregida (.xlsm o .xlsx)'), inp));
+}
+async function cargarMiperExt(file){
+  const k = S.cur; S.err = null; S.aviso = null;
+  let M;
+  try { M = await window.leerMiperDoc(await file.arrayBuffer()); if (!M.filas.length) throw new Error('no encontré filas evaluadas desde la fila 10'); }
+  catch (e){ S.err = 'No pude leer la MIPER: ' + (e.message||'formato no reconocido') + '. Debe ser el SIGO-F-006 en .xlsm o .xlsx.'; render(); return; }
+  const tareas = []; for (const f of M.filas) if (!tareas.find(t => t.n === f.tn)) tareas.push({ n: f.tn, tarea: f.tarea, rnr: 'R', cargos: String(f.cargo||'').split(/\s*[\/,]\s*/).filter(Boolean), dotacion: Number(f.dot)||1, energias: [], linea_fuego: '', evento: '', rf: [], control_principal: '', y_si_falla: '' });
+  const ENT = D.entorno.map(e => e.codigo.split('_')[0]);
+  k.listado = { tareas, preguntas: [], faltantes: [] };
+  k.miper = M.filas.map(f => { const t = tareas.find(x => x.n === f.tn); const r = fila(t, codigoValido(f.cod), f.peligro, f.P, f.C, f.Pr, f.Cr, f.vep + '|' + f.niv, f.vepr + '|' + f.nivr, f.med, f.jer, ENT.includes(String(f.cod).split('_')[0])); r.filaOrig = f.fila; if (f.resp) r.resp = f.resp; return r; });
+  sincronizarRF(k); k.rfAgregados = []; k.aprobado = true; k.confMiper = {};
+  k.miperIA = { completa: true, sinIA: true, fecha: new Date().toISOString() };
+  k.miperExt = { nombre: file.name, fecha: new Date().toISOString(), quien: quienSoy() };
+  k.proc = null;
+  await generarProcSinIA();
+  if (k.proc){ S.aviso = 'Listo: la MIPER del kit es ahora la de ' + file.name + ' (' + tareas.length + ' tareas, ' + k.miper.length + ' filas) y el procedimiento se armó desde ella.'; render(); }
+}
 function cajaProcExt(){
   const k = S.cur, e = k.procExt;
   const inp = h('input',{type:'file',id:'fprocext',accept:'.docx,.pdf',style:'position:absolute;width:1px;height:1px;opacity:0',onchange:ev=>{ const f = ev.target.files[0]; ev.target.value = ''; if (f) cargarProcExt(f); }});

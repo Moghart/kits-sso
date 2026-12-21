@@ -1501,9 +1501,13 @@ async function cargarMiperExt(file){
   sincronizarRF(k); k.rfAgregados = []; k.aprobado = true; k.confMiper = {};
   k.miperIA = { completa: true, sinIA: true, fecha: new Date().toISOString() };
   k.miperExt = { nombre: file.name, fecha: new Date().toISOString(), quien: quienSoy() };
+  if (!k.codigo){ const cod = ((String(M.actividad||'') + ' ' + file.name).match(/VELTB-P-[A-Z0-9]+-[A-Z]{2,3}-\d{3,4}/i) || [])[0]; if (cod) k.codigo = cod.toUpperCase(); }
   k.proc = null;
   await generarProcSinIA();
-  if (k.proc){ S.aviso = 'Listo: la MIPER del kit es ahora la de ' + file.name + ' (' + tareas.length + ' tareas, ' + k.miper.length + ' filas) y el procedimiento se armó desde ella.'; render(); }
+  if (k.proc){ const d = DISCIPLINAS.find(([x]) => x === disciplinaDe(k.codigo)), F = firmasKit(k).confecciona;
+    S.aviso = 'Listo: la MIPER del kit es ahora la de ' + file.name + ' (' + tareas.length + ' tareas, ' + k.miper.length + ' filas) y el procedimiento se armó desde ella. '
+      + (d ? 'Disciplina ' + d[1].toLowerCase() + ' (' + d[0] + '): confecciona ' + (F.nombre ? F.nombre + (F.cargo ? ', ' + F.cargo : '') : '(falta el nombre, complétalo en el Panel o en Datos del contrato)') + '.' : 'No reconocí la disciplina en el código ' + (k.codigo || '(sin código)') + ': "Confeccionado por" sale con los datos generales del contrato.');
+    render(); }
 }
 function cajaProcExt(){
   const k = S.cur, e = k.procExt;

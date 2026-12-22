@@ -427,10 +427,27 @@ function pedirConfDisc(){
       try { await db.doc('config/contrato').set(JSON.parse(JSON.stringify(c2))); S.contrato = c2; S.aviso = 'Guardado: desde ahora sale en la portada de esos procedimientos.'; render(); } catch(e){ S.err = 'No se pudo guardar (' + (e.code||'error') + ').'; render(); } },text:'Guardar'})));
   return card;
 }
+// Novedades del procedimiento (dic-2026): instrucciones para las prevencionistas, se muestran hasta que pulsan "Entendido".
+const NOVEDAD_PROC = 'kx-novedades-proc-2026-12';
+function novedadesProc(){
+  try { if (localStorage.getItem(NOVEDAD_PROC)) return null; } catch(e){}
+  const li = (b, t) => h('li',{style:'margin:6px 0'}, h('b',{text:b}), ' ' + t);
+  return h('div',{class:'card',style:'border:2px solid var(--accent)'}, h('div',{class:'eyebrow',text:'Novedades del procedimiento'}),
+    h('h2',{text:'Los procedimientos ahora salen como los modelos ME-0045, MM-0020 y SG-0020'}),
+    h('ul',{style:'margin:8px 0 8px 18px;padding:0;font-size:14px;line-height:1.45'},
+      li('Subir tu MIPER corregida:', 'abre el kit, entra a la pestaña Procedimiento y usa "Subir MIPER corregida" (.xlsx o .xlsm). La app reemplaza las tareas y la MIPER del kit por las de tu archivo y arma el procedimiento con ellas. Te dice qué disciplina detectó por el código (ME, MM, MH o SG).'),
+      li('Formato según disciplina:', 'portada, firmas, secciones y anexos salen según el código. ME: 5 Puntos de bloqueo y 6 Desarrollo. MM: 5.1 a 5.6 con herramientas, actividades previas y paso a paso. SG: 5 Desarrollo y 6 Peligros. MH queda con el formato anterior.'),
+      li('Peligros y controles:', 'van por tarea, con los controles agrupados por RF ("RF 04 – …", "Cumplir con RF 04.") y luego "Otros Controles (Riesgos No Fatales)". Salen tal como están escritos en la MIPER.'),
+      li('Permisos de trabajo:', 'los anexos de altura, trabajo en caliente y espacio confinado se agregan solos cuando el kit tiene RF02, trabajo en caliente o RF11.'),
+      li('Quién confecciona los MH:', 'si aún falta, el Panel te pide el nombre y cargo. Se guarda una vez para todos.'),
+      li('Por confirmar:', 'en los procedimientos eléctricos (ME) y de apoyo operacional (SG) ya no van las tablas de herramientas ni de actividades previas, porque sus modelos no las traen. Si deben ir, avísale a Alonso.')),
+    h('div',{class:'row',style:'justify-content:flex-end'}, h('button',{class:'btn pri',onclick:()=>{ try { localStorage.setItem(NOVEDAD_PROC, '1'); } catch(e){} render(); },text:'Entendido'})));
+}
 function vPanel(){
   $main.append(h('div',{class:'row between'},
     h('div',{}, h('div',{class:'eyebrow',text:'Mantenimiento · Chancado Primario y Correas · Contrato 4600031257'}), h('h1',{text:'Kits del contrato'})),
     h('div',{class:'row'}, h('label',{class:'btn',for:'fmapa',style:'display:inline-flex;align-items:center;cursor:pointer'},'Cargar mapa de procesos (.xlsx)'), h('input',{type:'file',id:'fmapa',accept:'.xlsx',style:'position:absolute;width:1px;height:1px;opacity:0',onchange:e=>cargarMapa(e.target.files[0])}), h('button',{class:'btn pri', onclick:nuevaActividad, text:'Crear kit nuevo'}))), ...banner());
+  { const nv = novedadesProc(); if (nv) $main.append(nv); }
   { const pc = pedirConfDisc(); if (pc) $main.append(pc); }
   const flujo = h('div',{class:'card'}, h('h2',{text:'Cómo se crea un kit'}),
     h('ol',{class:'steps'}, ...['Describir la actividad','Listado con energías y RF','Visto bueno','MIPER y procedimiento','Descargar y firmar'].map((t,i)=>h('li',{text:(i+1)+'. '+t}))),

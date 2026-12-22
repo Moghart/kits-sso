@@ -2338,50 +2338,111 @@ function bajarProc(){
   const CQ = k.croquis || {}, CQmal = [], fotoCq = clave => { const I = CQ[clave]; if (!I) return ''; if (!deB64Seguro(I.b64)){ CQmal.push(clave.replace('paso:','paso ').replace(/post:(\d+)/, (m,i) => 'post ' + (Number(i)+1))); return ''; } const n = 'croquis_' + clave.replace(/\W/g,'_'); const alto = Math.min(8, 5.8 * I.h / I.w); return {xml:`<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr>${img(n, 5.8, I.h / I.w * 5.8 > 8 ? alto : 0, I)}</w:p>`}; };
   const CROQ = [7000,3600], croquis = filas => tbl(CROQ,[['DESCRIPCIÓN DE LA TAREA','IMAGEN - CROQUIS'],...filas.map(([f,cl])=>[{xml:f,top:1},fotoCq(cl)])],{head:'black'});
   const sub = t => para(t,{b:true,before:120,after:40,keep:true});
-  x += H1('5. DESARROLLO DE LA ACTIVIDAD');
-  x += sub('Puntos de bloqueo') + para(B.bloqueo_intro);
-  for (const b of p.bloqueo) x += tbl([2200,3400,2800,2200],[['ÁREA DE TRABAJO','EQUIPOS A BLOQUEAR','TAG EQUIPOS','SALA ELÉCTRICA'],...b.filas.map((f,i)=>[{t:i?'':b.area,b:true},f[0],f[1]||'[completar TAG]',f[2]])],{head:'black'});
-  x += para(B.bloqueo_nota) + para('NOTA: En base a:',{b:true}) + B.bloqueo_base.map(t=>bullet(t)).join('');
-  x += sub('Herramientas, materiales y EPP');
-  const R = p.recursos, caja = (t,l)=>({top:1, xml: para(t,{b:true,after:40}) + (l.length?l:['[completar]']).map(i=>bullet(i,{sym:'✓',size:10,ind:300})).join('')});
-  x += tbl([5300,5300],[[caja('INSUMOS',R.insumos),caja('HERRAMIENTAS',R.herramientas)],[caja('EQUIPOS DE APOYO',R.equipos_apoyo),caja('REPUESTOS',R.repuestos)],[caja('ELEMENTOS DE PROTECCIÓN PERSONAL',[...new Set([...B.epp_base,...R.epp])]),caja('EQUIPOS DE PROTECCIÓN PERSONAL ESPECÍFICOS',R.epp_especificos)]]);
-  x += sub('Actividades previas al mantenimiento') + para('Antes de ejecutar el trabajo se deben realizar las siguientes tareas:') + B.previas.map(([t,d])=>para(t,{b:true,before:60,after:20})+para(d,{jc:'both'})).join('');
-  x += sub('Paso a paso de la actividad') + croquis(p.pasos.map(s=>[para(s.n+'  '+sinNum(s.t),{size:10,ind:500,hang:500,after:20}),'paso:'+s.n]));
-  x += H2('5.1 ACTIVIDADES POST MANTENIMIENTO.') + B.post.map(([t,d],i)=>para(t,{b:true,before:120,after:40,keep:true}) + croquis([[para(d,{size:10,jc:'both'}),'post:'+i]])).join('');
-  // 6 (formato ME-0060): una fila por tarea con sus peligros y controles, sacada de la MIPER
-  x += H1('6. PELIGROS, RIESGOS Y CONTROLES.');
+  // Estructura de las secciones 5 y 6 según la disciplina, como los modelos de dic-2026:
+  // ME-0045 (5 Puntos de bloqueo, 6 Desarrollo), MM-0020 (5.1 a 5.6 y 6 Gestión de residuos), SG-0020 (5 Desarrollo, 6 Peligros).
+  const DISC = disciplinaDe(p.codigo);
+  const H2b = t => para(t,{style:'Heading2',b:true,before:200,after:80,keep:true});
+  const tablaBloqueo = () => p.bloqueo.map(b => tbl([2400,2200,3400,2600],[['EQUIPO','SALA','COMPONENTE','TAG'],...b.filas.map((f,i)=>[{t:i?'':b.area,b:!i},i?'':(f[2]||''),f[0],f[1]||'[completar TAG]'])],{head:'black'})).join('');
+  const notaBloqueo = () => para(B.bloqueo_nota,{jc:'both'}) + para('NOTA: En Base a:',{b:true}) + B.bloqueo_base.map(t=>bullet(t)).join('');
+  const recursos = () => { const R = p.recursos, caja = (t,l)=>({top:1, xml: para(t,{b:true,after:40}) + (l.length?l:['[completar]']).map(i=>bullet(i,{sym:'✓',size:10,ind:300})).join('')});
+    return tbl([5300,5300],[[caja('INSUMOS',R.insumos),caja('HERRAMIENTAS',R.herramientas)],[caja('EQUIPOS DE APOYO',R.equipos_apoyo),caja('REPUESTOS',R.repuestos)],[caja('ELEMENTOS DE PROTECCIÓN PERSONAL',[...new Set([...B.epp_base,...R.epp])]),caja('EQUIPOS DE PROTECCIÓN PERSONAL ESPECÍFICOS',R.epp_especificos)]]); };
+  const previas = () => para('Antes de ejecutar el trabajo se deben realizar las siguientes tareas:') + B.previas.map(([t,d])=>para(t,{b:true,before:60,after:20})+para(d,{jc:'both'})).join('');
+  const pasosCroquis = () => croquis(p.pasos.map(s=>[para(s.n+'  '+sinNum(s.t),{size:10,ind:500,hang:500,after:20}),'paso:'+s.n]));
+  // MM-0020: paso a paso en una sola columna, salvo que el kit tenga fotos o croquis de los pasos.
+  const pasosLista = () => p.pasos.some(s => CQ['paso:'+s.n]) ? pasosCroquis() : tbl([10600],[[{t:'DESCRIPCIÓN DE LA TAREA',b:true}],[{top:1, xml: p.pasos.map(s=>para('- '+s.n+'. '+sinNum(s.t),{ind:300,hang:300,after:40,jc:'both'})).join('')}]],{head:'black'});
+  const postMant = () => B.post.map(([t,d],i)=>para(t,{b:true,before:120,after:40,keep:true}) + croquis([[para(d,{size:10,jc:'both'}),'post:'+i]])).join('');
+  const residuos = titulo => (titulo ? H2b(titulo) : '') + tbl([5300,5300],[['RIESGO','MEDIDA DE CONTROL'],[{xml:B.residuos[0].map((t,i)=>bullet(t,{sym:(i+1)+'.',size:10,ind:300})).join(''),top:1},{xml:B.residuos[1].map((t,i)=>bullet(t,{sym:(i+1)+'.',size:10,ind:300})).join(''),top:1}]],{head:'black'});
+  if (DISC === 'ME'){
+    x += H1('5. PUNTOS DE BLOQUEO') + para('Será responsabilidad del supervisor Berliam el bloqueo de los siguientes equipos para la realización de la actividad:',{jc:'both'}) + tablaBloqueo();
+    x += H1('6. DESARROLLO DE LA ACTIVIDAD.') + pasosCroquis();
+    x += H2b('6.1 ACTIVIDADES POST MANTENIMIENTO.') + postMant();
+    x += H2b('6.2 PELIGROS, RIESGOS Y CONTROLES.') + seccionPeligros('TAREA') + residuos('6.3 GESTIÓN DE RESIDUOS');
+  } else if (DISC === 'MM'){
+    x += H1('5. DESARROLLO DE LA ACTIVIDAD');
+    x += H2b('5.1 PUNTOS DE BLOQUEO') + para('Será responsabilidad del supervisor el bloqueo de los siguientes equipos para la realización de la actividad',{jc:'both'}) + tablaBloqueo() + notaBloqueo();
+    x += H2b('5.2 HERRAMIENTAS, MATERIALES Y EPP') + recursos();
+    x += H2b('5.3 ACTIVIDADES PREVIAS AL MANTENIMIENTO') + previas();
+    x += H2b('5.4 PASO A PASO DE LA ACTIVIDAD') + pasosLista();
+    x += H2b('5.5 PELIGROS, RIESGOS Y CONTROLES') + seccionPeligros('ACTIVIDAD');
+    x += H2b('5.6 ACTIVIDADES POST MANTENIMIENTO') + postMant();
+    x += H1('6. GESTIÓN DE RESIDUOS') + residuos('');
+  } else if (DISC === 'SG'){
+    x += H1('5. DESARROLLO DE LA ACTIVIDAD') + pasosCroquis();
+    x += H2b('5.1 ACTIVIDADES POST MANTENIMIENTO') + postMant();
+    x += H1('6. PELIGROS, RIESGOS Y CONTROLES') + seccionPeligros('TAREA') + residuos('6.1 GESTIÓN DE RESIDUOS');
+  } else {
+    x += H1('5. DESARROLLO DE LA ACTIVIDAD');
+    x += sub('Puntos de bloqueo') + para(B.bloqueo_intro) + tablaBloqueo() + notaBloqueo();
+    x += sub('Herramientas, materiales y EPP') + recursos();
+    x += sub('Actividades previas al mantenimiento') + previas();
+    x += sub('Paso a paso de la actividad') + pasosCroquis();
+    x += H2('5.1 ACTIVIDADES POST MANTENIMIENTO.') + postMant();
+    x += H1('6. PELIGROS, RIESGOS Y CONTROLES.') + seccionPeligros('TAREA') + residuos('6.1 GESTIÓN DE RESIDUOS');
+  }
+  // Peligros, riesgos y controles (modelos dic-2026): una fila por tarea; peligros con "(RF xx)";
+  // medidas agrupadas por RF ("RF 04 – Nombre:" y líneas "- ...", "Cumplir con RF 04.") y luego
+  // "Otros Controles (Riesgos No Fatales):" con "- Título: medidas".
+  function seccionPeligros(col1){
   const tareas = (k.listado && k.listado.tareas) || [];
   if (Array.isArray(k.miper) && k.miper.length && tareas.length){
     const rfDe = f => { const m = String(f.codigo||'').match(/_R[CF](\d\d)(_|$)/); return m ? 'RF' + m[1] : null; };
-    const lineas = t => String(t||'').split('\n').map(l=>l.replace(/^\s*[-•·]\s*/,'').trim()).filter(Boolean);
-    const esTitulo = l => /^(RF ?\d\d|[A-Z]{1,2}\d{1,2}\b)/.test(l) && l.length < 140;
-    const control = (f, rf, maxItems) => {
-      let ls = lineas(f.medidas), tit = '';
-      if (ls.length && esTitulo(ls[0])) tit = ls.shift().replace(/:\s*$/,'').replace(/\s+/g,' ');
-      if (!tit) tit = rf ? 'RF ' + rf.slice(2) + ' – ' + (RF_NOMBRES[rf]||(D.rfcat[rf]||{}).nombre||'') : 'Control Operacional Específico';
-      if (maxItems) ls = ls.filter(l=>!/:\s*$/.test(l)).slice(0, maxItems);
-      const cuerpo = ls.map(l => /[.:;]$/.test(l) ? l : l + '.').join(' ').replace(/:\./g,':');
-      return `<w:p><w:pPr><w:spacing w:after="60"/><w:ind w:left="300" w:hanging="200"/><w:jc w:val="both"/></w:pPr>${run('• ',{size:10})}${run(tit+': ',{b:true,size:10})}${run(cuerpo + (rf && !/cumplir con rf/i.test(cuerpo) ? ' Cumplir con ' + rf + '.' : ''),{size:10})}</w:p>`;
-    };
+    const lineas = t => String(t||'').split('\n').map(l=>l.replace(/^\s*[-•·●]\s*/,'').trim()).filter(Boolean);
+    const S11 = {size:11, after:20, jc:'both'};
+    const conPunto = l => /[.:;]$/.test(l) ? l : l + '.';
+    // "Etiqueta: texto" → etiqueta en negrita (Eliminar:, Ingeniería:, CCP1:, EPP:, ...)
+    const linea = l => { const m = l.match(/^([^:.]{1,40}):\s+(\S.*)$/); return para(m ? [{t:'- '},{t:m[1]+':',b:true},{t:' '+conPunto(m[2])}] : '- '+conPunto(l), S11); };
+    const tituloRF = (rf, ls) => { const t = ls.length && ls[0].match(/^RF ?(\d\d)\s*[–-]\s*(.+?):?$/); return t && ('RF' + t[1]) === rf ? 'RF ' + t[1] + ' – ' + t[2] : 'RF ' + rf.slice(2) + ' – ' + (RF_NOMBRES[rf]||(D.rfcat[rf]||{}).nombre||''); };
+    const esEncabezado = l => /:\s*$/.test(l) || /^(RF ?\d\d|R[CF] ?\d\d\b)/.test(l) || /^(controles?( críticos?)? (preventivos?|mitigadores?)|control crítico (preventivo|mitigador)|controles (no )?críticos.*|controles críticos y específicos|otros controles.*):?$/i.test(l);
     const filas6 = tareas.map(t => {
       const fs = k.miper.filter(f => String(f.tarea_n) === String(t.n));
-      const crit = fs.filter(f => rfDe(f) || !f.entorno), noCrit = fs.filter(f => f.entorno && !rfDe(f));
-      const pel = [...new Set(fs.map(f => String(f.peligro||'').trim()).filter(Boolean))];
-      let m = para('Controles Críticos y Específicos:',{b:true,size:10,after:40}) + (crit.map(f => control(f, rfDe(f))).join('') || para('[completar]',{size:10}));
-      if (noCrit.length) m += para('Controles No Críticos (Resumidos):',{b:true,size:10,before:80,after:40}) + noCrit.map(f => control(f, null, 4)).join('');
-      return [{xml: para(t.n + '. ' + sinNum(t.tarea),{size:10}), top:1}, {xml: pel.map(l=>bullet(l.replace(/\.?$/,'.'),{size:10,ind:300})).join(''), top:1}, {xml:m, top:1}];
+      const porRF = new Map(), otros = new Map();
+      for (const f of fs){
+        const rf = rfDe(f), ls = lineas(f.medidas);
+        if (rf){
+          const g = porRF.get(rf) || { tit: tituloRF(rf, ls), ls: [] };
+          for (const l of ls) if (!esEncabezado(l) && !g.ls.includes(l)) g.ls.push(l);
+          porRF.set(rf, g);
+        } else {
+          // Primera línea corta sin punto final = título (p. ej. "Caídas al Mismo Nivel"); si no, el peligro.
+          let tit = '', cuerpo = ls.slice();
+          if (cuerpo.length > 1 && cuerpo[0].length < 70 && !/[.;]$/.test(cuerpo[0]) && !/^R[FC] ?\d\d/.test(cuerpo[0])) tit = cuerpo.shift().replace(/:\s*$/,'').replace(/^[A-Z]{1,2}\d{1,2}\s+/,'');
+          cuerpo = cuerpo.filter(l => !esEncabezado(l));
+          if (!tit) tit = String(f.peligro||'').trim().replace(/\.$/,'');
+          if (!otros.has(tit)) otros.set(tit, cuerpo.map(l=>l.replace(/[.;]\s*$/,'')).join('; '));
+        }
+      }
+      let m = '';
+      for (const [rf, g] of porRF){
+        m += para(g.tit + ':', {b:true, size:11, after:20});
+        const ls = g.ls.slice(), n = 'RF ' + rf.slice(2);
+        if (!ls.some(l => /cumplir con rf ?\d/i.test(l))) ls.push('Cumplir con ' + n + '.');
+        m += ls.map(linea).join('');
+      }
+      if (otros.size){
+        m += para('Otros Controles (Riesgos No Fatales):', {b:true, size:11, before:porRF.size?60:0, after:20});
+        for (const [tit, c] of otros) m += para([{t:'- '},{t:tit+': ',b:true},{t:c ? conPunto(c) : '[completar]'}], S11);
+      }
+      const pel = [], vistos = new Set();
+      for (const f of fs){
+        const tx = String(f.peligro||'').trim().replace(/\.\s*$/,''), rf = rfDe(f);
+        if (!tx || vistos.has(tx)) continue; vistos.add(tx);
+        const conRF = rf && !/\(R[FC] ?\d\d\)/.test(tx);
+        pel.push(para([{t:'•  '},{t:tx + (conRF ? ' ' : '.')},...(conRF ? [{t:'(RF ' + rf.slice(2) + ').',b:true}] : [])], {size:11, ind:240, hang:240, after:40}));
+      }
+      return [{xml: para(t.n + '. ' + sinNum(t.tarea),{size:11}), top:1}, {xml: pel.join(''), top:1}, {xml: m || para('[completar]',{size:11}), top:1}];
     });
-    x += tbl([2000,2900,5700],[['TAREA','PELIGRO','MEDIDA DE CONTROL'],...filas6],{head:'black'});
-  } else {
-    for (const r of p.rf_tablas){
-      let m = r.medidas.map(t=>bullet(t,{size:10,ind:300})).join('');
-      const bloque = (lbl, arr) => arr.length ? para(lbl,{b:true,u:true,size:10,after:20}) + arr.map(c=>bullet(c.cod+': '+c.nombre,{b:true,size:10,ind:300}) + ((c.erosion||[]).length ? para('Factores de erosión del control:',{u:true,size:9,ind:500,after:10}) + c.erosion.map(e=>bullet(e,{size:9,color:'595959',ind:760})).join('') : '')).join('') : '';
-      m += bloque('Controles Preventivos:', r.preventivos) + bloque('Controles Mitigadores:', r.mitigadores);
-      if (r.sin_catalogo) m += para('[Completar controles críticos y factores de erosión con SIGO-G-012]',{size:10,color:'B42318'});
-      x += para(r.codigo+' '+r.titulo,{size:10,before:120,after:40}) + tbl([2700,7900],[['RIESGO','MEDIDA DE CONTROL'],[{xml:r.riesgos.map((t,i)=>bullet(t,{sym:(i+1)+'.',size:10,ind:300})).join('')||para(''),},{xml:m,top:1}]],{head:'black'});
-    }
+    return tbl([2000,3400,5200],[[col1,'PELIGRO', col1 === 'ACTIVIDAD' ? 'MEDIDAS DE CONTROL' : 'MEDIDA DE CONTROL'],...filas6],{head:'black'});
   }
-  x += H2('6.1 GESTIÓN DE RESIDUOS') + tbl([5300,5300],[['RIESGO','MEDIDA DE CONTROL'],[{xml:B.residuos[0].map((t,i)=>bullet(t,{sym:(i+1)+'.',size:10,ind:300})).join(''),top:1},{xml:B.residuos[1].map((t,i)=>bullet(t,{sym:(i+1)+'.',size:10,ind:300})).join(''),top:1}]],{head:'black'});
+  let x = '';
+  for (const r of p.rf_tablas){
+    let m = r.medidas.map(t=>bullet(t,{size:10,ind:300})).join('');
+    const bloque = (lbl, arr) => arr.length ? para(lbl,{b:true,u:true,size:10,after:20}) + arr.map(c=>bullet(c.cod+': '+c.nombre,{b:true,size:10,ind:300}) + ((c.erosion||[]).length ? para('Factores de erosión del control:',{u:true,size:9,ind:500,after:10}) + c.erosion.map(e=>bullet(e,{size:9,color:'595959',ind:760})).join('') : '')).join('') : '';
+    m += bloque('Controles Preventivos:', r.preventivos) + bloque('Controles Mitigadores:', r.mitigadores);
+    if (r.sin_catalogo) m += para('[Completar controles críticos y factores de erosión con SIGO-G-012]',{size:10,color:'B42318'});
+    x += para(r.codigo+' '+r.titulo,{size:10,before:120,after:40}) + tbl([2700,7900],[['RIESGO','MEDIDA DE CONTROL'],[{xml:r.riesgos.map((t,i)=>bullet(t,{sym:(i+1)+'.',size:10,ind:300})).join('')||para(''),},{xml:m,top:1}]],{head:'black'});
+  }
+  return x;
+  }
   // 7-12
   x += H1('7. DIAGRAMA DE PROCESO') + bullet('N/A');
   x += H1('8. DOCUMENTACIÓN') + H2('8.1 DOCUMENTACIÓN DE REFERENCIA') + B.documentacion.map(t=>bullet(t)).join('');
@@ -2393,7 +2454,15 @@ function bajarProc(){
   x += H2('10.5 PROTECCIÓN AL MEDIOAMBIENTE') + tbl([3500,7100],[['CONTENEDOR','TIPO DE RESIDUO'],...(window.CONTENEDORES||[]).map(([im,txt,items])=>[{xml:`<w:p><w:pPr><w:jc w:val="center"/></w:pPr>${img(im.split('.')[0], 0, 2.4)}</w:p>`},{xml:(txt?para(txt):'')+items.map(t=>bullet(t)).join('')}])],{head:'gray'});
   x += H2('10.6 TELÉFONOS DE EMERGENCIA') + para('Cualquier persona que detecte la emergencia deberá comunicarlo inmediatamente por teléfono a:') + tbl([3600,3600,3400],[['CARGO','NOMBRE','NÚMERO DE CONTACTO'],...contratoBase().telefonos.map(t=>[{t:t[0]||'',b:true},t[1]||'[completar]',t[2]||'[completar]'])],{head:'gray'}) + imgP('tipos_emergencia', 16);
   x += H2('10.7 PROTOCOLOS DE COMUNICACIONES DE EMERGENCIA') + imgP('protocolo_drt', 12) + salto + imgP('protocolo_berliam', 14);
-  if (ELEC) x += para('10.8 FORMATO SODI.',{style:'Heading2',b:true,pb:true,after:80}) + imgP('sodi_1', 15) + imgP('sodi_2', 15) + para('10.9 FORMATO PTEE.',{style:'Heading2',b:true,pb:true,after:80}) + imgP('ptee_1', 13) + imgP('ptee_2', 13);
+  // Anexos según el trabajo: SODI y PTEE en eléctricos (ME); permisos de altura, caliente y espacio confinado (formato MM-0020) cuando el kit tiene esos riesgos.
+  const rfKit = new Set([...((k.listado && k.listado.tareas) || []).flatMap(t => t.rf || []), ...(Array.isArray(k.miper) ? k.miper : []).map(f => (String(f.codigo||'').match(/_R[CF](\d\d)(_|$)/)||[])[1]).filter(Boolean).map(n => 'RF' + n)]);
+  const txtKit = [p.titulo, ...p.pasos.map(s => s.t), ...Object.values(p.recursos || {}).flat()].join(' ');
+  const anexos = [];
+  if (ELEC) anexos.push(['FORMATO SODI.', ['sodi_1', 15], ['sodi_2', 15]], ['FORMATO PTEE.', ['ptee_1', 13], ['ptee_2', 13]]);
+  if (rfKit.has('RF02')) anexos.push(['PERMISO DE TRABAJO EN ALTURA.', ['perm_altura_1', 14]]);
+  if (/soldad|oxicorte|esmeril|corte con (gas|llama|disco)|trabajos? en caliente|calentamiento|galletera/i.test(txtKit)) anexos.push(['PERMISOS DE TRABAJOS EN CALIENTE.', ['perm_caliente_1', 16], ['perm_caliente_2', 16]]);
+  if (rfKit.has('RF11')) anexos.push(['PERMISOS DE TRABAJOS EN ESPACIOS CONFINADOS.', ['perm_confinado_1', 16], ['perm_confinado_2', 16]]);
+  anexos.forEach(([t, ...ims], i) => { x += para('10.' + (8 + i) + ' ' + t,{style:'Heading2',b:true,pb:true,after:80}) + ims.map(([n, w]) => imgP(n, w)).join(''); });
   x += para('11. EVALUACIÓN DE PROCEDIMIENTO',{style:'Heading1',b:true,pb:true,after:80}) + tbl([5300,5300],[[{t:'EVALUACIÓN DE PROCEDIMIENTO DE TRABAJO',span:2,b:true,fill:'D9D9D9'}],[{t:'FECHA DE EVALUACIÓN:',b:true},{t:'NOTA EVALUACIÓN:',b:true}],[{t:'NOMBRE Y FIRMA TRABAJADOR:',b:true},{t:'NOMBRE Y FIRMA SUPERVISOR:',b:true}],...p.evaluacion.map((q,i)=>[{xml:para((i+1)+'.- '+q)+para('')+para(''),span:2}]),[{xml:para('Observaciones:')+para('')+para(''),span:2}]]);
   x += para('12. REGISTRO DE DIFUSIÓN',{style:'Heading1',b:true,pb:true,after:80}) + tbl([600,4200,1800,2200,1800],[['N°','NOMBRE','RUT','FIRMA','FECHA'],...Array.from({length:25},(_,i)=>[String(i+1),'','','',''])],{head:'gray'});
   x += tbl([5300,5300],[[{t:'ASPECTOS RELEVANTES DE LA CAPACITACIÓN',span:2,b:true}],[{xml:para('')+para(''),span:2}],[{t:'NOMBRE DEL RELATOR:',b:true},{t:'FIRMA RELATOR:',b:true}]]);

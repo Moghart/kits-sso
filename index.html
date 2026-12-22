@@ -2349,7 +2349,7 @@ function bajarProc(){
   const previas = () => para('Antes de ejecutar el trabajo se deben realizar las siguientes tareas:') + B.previas.map(([t,d])=>para(t,{b:true,before:60,after:20})+para(d,{jc:'both'})).join('');
   const pasosCroquis = () => croquis(p.pasos.map(s=>[para(s.n+'  '+sinNum(s.t),{size:10,ind:500,hang:500,after:20}),'paso:'+s.n]));
   // MM-0020: paso a paso en una sola columna, salvo que el kit tenga fotos o croquis de los pasos.
-  const pasosLista = () => p.pasos.some(s => CQ['paso:'+s.n]) ? pasosCroquis() : tbl([10600],[[{t:'DESCRIPCIÓN DE LA TAREA',b:true}],[{top:1, xml: p.pasos.map(s=>para('- '+s.n+'. '+sinNum(s.t),{ind:300,hang:300,after:40,jc:'both'})).join('')}]],{head:'black'});
+  const pasosLista = () => p.pasos.some(s => CQ['paso:'+s.n]) ? pasosCroquis() : tbl([10600],[[{t:'DESCRIPCIÓN DE LA TAREA',b:true}],[{top:1, xml: p.pasos.map(s=>para('- '+String(s.n).replace(/\.$/,'')+'. '+sinNum(s.t),{ind:300,hang:300,after:40,jc:'both'})).join('')}]],{head:'black'});
   const postMant = () => B.post.map(([t,d],i)=>para(t,{b:true,before:120,after:40,keep:true}) + croquis([[para(d,{size:10,jc:'both'}),'post:'+i]])).join('');
   const residuos = titulo => (titulo ? H2b(titulo) : '') + tbl([5300,5300],[['RIESGO','MEDIDA DE CONTROL'],[{xml:B.residuos[0].map((t,i)=>bullet(t,{sym:(i+1)+'.',size:10,ind:300})).join(''),top:1},{xml:B.residuos[1].map((t,i)=>bullet(t,{sym:(i+1)+'.',size:10,ind:300})).join(''),top:1}]],{head:'black'});
   if (DISC === 'ME'){
@@ -2408,7 +2408,10 @@ function bajarProc(){
           if (cuerpo.length > 1 && cuerpo[0].length < 70 && !/[.;]$/.test(cuerpo[0]) && !/^R[FC] ?\d\d/.test(cuerpo[0])) tit = cuerpo.shift().replace(/:\s*$/,'').replace(/^[A-Z]{1,2}\d{1,2}\s+/,'');
           cuerpo = cuerpo.filter(l => !esEncabezado(l));
           if (!tit) tit = String(f.peligro||'').trim().replace(/\.$/,'');
-          if (!otros.has(tit)) otros.set(tit, cuerpo.map(l=>l.replace(/[.;]\s*$/,'')).join('; '));
+          // Resumido como en los modelos: hasta 4 medidas (se saltan rótulos sueltos como "Eliminación"), máx. ~400 caracteres.
+          let res = '';
+          for (const l of cuerpo.filter(l => l.split(/\s+/).length >= 4).slice(0, 4).map(l => l.replace(/[.;]\s*$/,''))){ if (res && (res + '; ' + l).length > 400) break; res += (res ? '; ' : '') + l; }
+          if (!otros.has(tit)) otros.set(tit, res);
         }
       }
       let m = '';

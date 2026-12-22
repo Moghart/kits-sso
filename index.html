@@ -9,7 +9,7 @@
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap">
-<style>
+<style id="kxCss">
 /* Layout: barra lateral de navegación + área de trabajo; en teléfono la barra pasa arriba. Colores de faena: grafito y naranja de seguridad. */
 :root{
   --bg:#F3F4F6; --panel:#FFFFFF; --ink:#111827; --muted:#4B5563; --line:#E2E5EA;
@@ -214,6 +214,7 @@ table.t td.c{text-align:center;font-variant-numeric:tabular-nums}
 <script>
 (function(){
 'use strict';
+const KX_HUELLA0 = huellaDoc(document);  // huella de esta versión de la app (ver "actualizaciones automáticas" al final)
 const D = window.KITDATA;
 const $main = document.getElementById('main');
 /* celular: menú desplegable y tablas como tarjetas */
@@ -274,7 +275,7 @@ const rfAmbito = (r, f) => f === 'todos' ? true : f === 'declarados' ? !!r.decla
   if (db) db.collection('config').onSnapshot(snap => { const d = snap.docs.find(x => x.id === 'contrato'); S.contrato = d ? d.data() : null; S.contratoListo = true; if (S.view === 'contrato' || S.view === 'panel') render(); }, () => {});
   if (db) db.collection('correcciones').onSnapshot(snap => { CORR = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a,b) => (b.fecha||'').localeCompare(a.fecha||'')); if (S.view === 'aprendizaje') render(); }, () => {});
   if (db) db.collection('aprendizajes').onSnapshot(snap => { APR = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a,b) => (b.creado||'').localeCompare(a.creado||'')); if (S.view === 'aprendizaje') render(); }, () => {});
-  if (db) db.collection('kits').onSnapshot(snap => { S.kits = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a,b) => (b.actualizado||'').localeCompare(a.actualizado||'')); if (S.view === 'panel') render(); setTimeout(repararTodosLosKits, 3000); try { migrarRC(); } catch (e) {} }, () => {});
+  if (db) db.collection('kits').onSnapshot(snap => { S.kits = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a,b) => (b.actualizado||'').localeCompare(a.actualizado||'')); if (S.view === 'panel') render(); reanudarTrasActualizar(); setTimeout(repararTodosLosKits, 3000); try { migrarRC(); } catch (e) {} }, () => {});
   render();
   revisarIA();
   setInterval(() => { if (!document.hidden && !S.busy) revisarIA(); }, 600000);
@@ -359,7 +360,7 @@ function volverAtras(){
   go('panel');
 }
 function render(){
-  render0(); sincronizarHistorial();
+  render0(); sincronizarHistorial(); try { actAlRender(); } catch (_) {}
   if (S.view !== 'panel' && S.view !== 'inicio' && !$main.querySelector('.volver'))
     $main.prepend(h('button', { class: 'volver', type: 'button', onclick: volverAtras, 'aria-label': 'Volver a la pantalla anterior' }, h('span', { 'aria-hidden': 'true', text: '←' }), ' Volver'));
 }
@@ -2531,6 +2532,130 @@ function bajarProc(){
   guardarArchivo(nombreBase()+'_procedimiento.docx', blob);
   if (CQmal.length){ S.aviso = 'Estas imágenes están dañadas y no salieron en el procedimiento; vuelve a subirlas: ' + CQmal.join(', ') + '.'; render(); }
 }
+/* ---------- actualizaciones automáticas (dic-2026) ----------
+   Cada 3 minutos (y al volver a la pestaña) la app mira si se publicó una versión nueva de index.html,
+   comparando su huella (scripts, sus ?v= y el CSS) con la de la versión que está corriendo.
+   · Si la persona no tiene nada que perder (Panel, Biblioteca o Aprendizaje, sin procesos ni guardados en curso
+     ni campos a medio escribir) y lleva 20 s sin tocar nada o tiene la pestaña de fondo, recarga sola.
+   · Dentro de un kit o de un formulario no recarga sola: muestra un aviso con "Actualizar ahora"
+     (guarda el kit y recarga) y se actualiza sola al volver al Panel.
+   Tras recargar vuelve a la misma pantalla (y al mismo kit y paso) y avisa que la app se actualizó. */
+function huellaDoc(doc){
+  const partes = [];
+  for (const sc of doc.querySelectorAll('script')){ const src = sc.getAttribute('src'); partes.push(src != null ? 'src:' + src : 'js:' + sc.textContent); }
+  const css = doc.getElementById('kxCss'); partes.push('css:' + (css ? css.textContent : ''));
+  const t = partes.join('\n'); let h1 = 0x811c9dc5, h2 = 7;
+  for (let i = 0; i < t.length; i++){ const c = t.charCodeAt(i); h1 = Math.imul(h1 ^ c, 0x01000193); h2 = (Math.imul(h2, 31) + c) | 0; }
+  return (h1 >>> 0).toString(16) + '-' + (h2 >>> 0).toString(16) + '-' + t.length;
+}
+const ACT = { nueva: null, etag: null, ultima: 0, toque: Date.now(), interactuo: false, revisando: false, avisado: false, recargando: false, pausaHasta: 0 };
+const ACT_CADA = 3 * 60 * 1000, ACT_QUIETO = 20000;
+const ACT_VISTAS_LIBRES = ['panel', 'biblioteca', 'aprendizaje'];
+const ACT_VISTAS_REANUDAR = ['panel', 'biblioteca', 'aprendizaje', 'nofatales', 'contrato', 'revisar'];
+let REANUDAR = null;
+try {
+  REANUDAR = JSON.parse(sessionStorage.getItem('kx-reanudar') || 'null'); sessionStorage.removeItem('kx-reanudar');
+  // Si recargamos para ir a una versión y llegó otra (la copia del servidor aún no se renueva), no insistir por 10 minutos.
+  const ult = JSON.parse(sessionStorage.getItem('kx-act') || 'null');
+  if (ult && Date.now() - ult.t < 600000 && ult.a !== KX_HUELLA0) ACT.pausaHasta = ult.t + 600000;
+} catch (_) {}
+if (/[?&]kxv=/.test(location.search)) try { history.replaceState(history.state, '', location.pathname + location.hash); } catch (_) {}
+
+async function buscarVersionNueva(forzar){
+  if (ACT.revisando || ACT.nueva || ACT.recargando || Date.now() < ACT.pausaHasta) return;
+  if (!forzar && Date.now() - ACT.ultima < 30000) return;
+  ACT.revisando = true; ACT.ultima = Date.now();
+  try {
+    const url = location.pathname + '?kxv=' + Date.now();
+    if (ACT.etag){   // sin cambios en el servidor: basta la cabecera, no se baja la página
+      const r0 = await fetch(url, { method: 'HEAD', cache: 'no-store' });
+      if (r0.ok && r0.headers.get('etag') === ACT.etag) return;
+    }
+    const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) return;
+    const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+    if (!doc.getElementById('kxCss') || !doc.querySelector('script')) return;   // respuesta incompleta o rara: no hacer nada
+    ACT.etag = r.headers.get('etag') || null;
+    const hu = huellaDoc(doc);
+    if (hu !== KX_HUELLA0){ ACT.nueva = hu; actIntentar(); }
+  } catch (_) {} finally { ACT.revisando = false; }
+}
+function campoAMedias(){
+  const a = document.activeElement;
+  if (a && a !== document.body){
+    if (a.isContentEditable && (a.textContent || '').trim()) return true;
+    if (/^(INPUT|TEXTAREA)$/.test(a.tagName) && !/^(button|submit|checkbox|radio|file|range|color)$/i.test(a.type || '') && a.value) return true;
+  }
+  const login = document.getElementById('kxLogin');
+  return !!(login && Array.from(login.querySelectorAll('input')).some(i => i.value));
+}
+function actLibre(){
+  return !(S.busy || GUARDANDO || S.abriendo || document.getElementById('kxReparando') || campoAMedias());
+}
+function actSilenciosa(){
+  return actLibre() && ACT_VISTAS_LIBRES.includes(S.view) && !S.editKit && !S.borrarKit;
+}
+function actIntentar(){
+  if (!ACT.nueva || ACT.recargando) return;
+  const quieto = document.hidden || !ACT.interactuo || Date.now() - ACT.toque > ACT_QUIETO;
+  if (actSilenciosa() && quieto) return actRecargar();
+  actBanner();
+}
+function actAlRender(){   // al volver al Panel (u otra pantalla sin nada que perder) después del aviso, se actualiza al tiro
+  if (ACT.nueva && ACT.avisado && actSilenciosa()) setTimeout(() => { if (actSilenciosa()) actRecargar(); }, 400);
+  else if (ACT.nueva) actBanner();
+}
+function actRecargar(){
+  if (ACT.recargando) return; ACT.recargando = true;
+  try {
+    sessionStorage.setItem('kx-act', JSON.stringify({ a: ACT.nueva, t: Date.now() }));
+    sessionStorage.setItem('kx-reanudar', JSON.stringify({ view: S.view, step: S.step, tab: S.tab, cid: S.view === 'kit' && S.cur ? S.cur.id : null, y: window.scrollY || 0 }));
+  } catch (_) {}
+  location.replace(location.pathname + '?kxv=' + Date.now() + location.hash);
+}
+function actBanner(){
+  if (ACT.recargando) return;
+  let el = document.getElementById('kxVersion');
+  if (!el){
+    el = document.createElement('div'); el.id = 'kxVersion'; el.setAttribute('role', 'status');
+    el.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:65;max-width:min(380px,calc(100vw - 32px));background:#155EEF;color:#fff;padding:12px 14px;border-radius:12px;font:14px/1.4 Inter,system-ui,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.3);display:flex;gap:10px;align-items:center;flex-wrap:wrap';
+    const t = document.createElement('span'); t.style.flex = '1 1 200px';
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Actualizar ahora';
+    b.style.cssText = 'background:#fff;color:#155EEF;border:0;border-radius:8px;padding:8px 12px;font:600 14px Inter,system-ui,sans-serif;cursor:pointer';
+    b.onclick = actAhora; el.append(t, b); document.body.appendChild(el);
+  }
+  el.firstChild.textContent = S.busy ? 'Hay una versión nueva de la app. Podrás actualizar cuando termine el proceso en curso.'
+    : ACT_VISTAS_LIBRES.includes(S.view) ? 'Hay una versión nueva de la app. Se actualiza sola en unos segundos si no estás escribiendo.'
+    : 'Hay una versión nueva de la app. Se actualiza sola al volver al Panel, o ahora mismo (tu trabajo queda guardado).';
+  ACT.avisado = true;
+}
+async function actAhora(){
+  if (S.busy){ S.aviso = 'Espera a que termine el proceso en curso (o presiona Detener) y vuelve a presionar "Actualizar ahora".'; render(); return; }
+  const a = document.activeElement; if (a && a !== document.body && a.blur) a.blur();   // confirma lo que se estaba escribiendo
+  await new Promise(r => setTimeout(r, 300));
+  if (S.view === 'kit' && S.cur && (S.kits.some(x => x.id === S.cur.id) || (S.cur.titulo || '').trim())){
+    S.err = null; await guardar();
+    if (S.err){ render(); return; }   // no se pudo guardar: no recargar para no perder nada
+  }
+  for (let i = 0; i < 150 && GUARDANDO; i++) await new Promise(r => setTimeout(r, 200));
+  if (GUARDANDO) return;
+  actRecargar();
+}
+async function reanudarTrasActualizar(){
+  const r = REANUDAR; if (!r) return; REANUDAR = null;
+  const aviso = 'La app se actualizó a la versión más reciente.';
+  if (r.view === 'kit' && r.cid){
+    const k = S.kits.find(x => x.id === r.cid);
+    if (k){ await abrir(k); if (S.cur && S.cur.id === r.cid){ S.step = r.step || S.step; S.tab = r.tab || S.tab; NAV.restaurando = true; } S.aviso = S.aviso || aviso; render(); return; }
+  }
+  S.aviso = aviso; go(ACT_VISTAS_REANUDAR.includes(r.view) ? r.view : 'panel');
+  if (r.y) setTimeout(() => window.scrollTo(0, r.y), 80);
+}
+for (const ev of ['pointerdown', 'keydown', 'wheel', 'touchstart']) addEventListener(ev, () => { ACT.toque = Date.now(); ACT.interactuo = true; }, { capture: true, passive: true });
+document.addEventListener('visibilitychange', () => { if (document.hidden) actIntentar(); else buscarVersionNueva(); });
+setInterval(() => buscarVersionNueva(), ACT_CADA);
+setInterval(() => { if (ACT.nueva) actIntentar(); }, 5000);
+setTimeout(() => buscarVersionNueva(true), 1500);   // al abrir: si el navegador mostró una copia vieja, se corrige al tiro
+
 render();
 })();
 </script>

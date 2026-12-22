@@ -271,7 +271,7 @@ const rfAmbito = (r, f) => f === 'todos' ? true : f === 'declarados' ? !!r.decla
   [db, sample, downloads] = await Promise.all(['db','sample','downloads'].map(n => window.claude.use(n).catch(() => null)));
   if (db) db.collection('catalogo_rf').onSnapshot(snap => { for (const d of snap.docs){ const v = d.data(); if (v && v.codigo && Array.isArray(v.preventivos)) D.rfcat[v.codigo] = { ...v, titulo: v.nombre, editado: v.editado || 'db' }; } rfNombres(); if (S.view === 'biblioteca') render(); }, () => {});
   if (db) db.collection('peligros_nf').onSnapshot(snap => { NF = {}; for (const d of snap.docs){ const v = d.data(); if (v && v.codigo) NF[d.id] = v; } aplicarNF(); if (S.view === 'nofatales') render(); }, () => {});
-  if (db) db.collection('config').onSnapshot(snap => { const d = snap.docs.find(x => x.id === 'contrato'); S.contrato = d ? d.data() : null; if (S.view === 'contrato') render(); }, () => {});
+  if (db) db.collection('config').onSnapshot(snap => { const d = snap.docs.find(x => x.id === 'contrato'); S.contrato = d ? d.data() : null; S.contratoListo = true; if (S.view === 'contrato' || S.view === 'panel') render(); }, () => {});
   if (db) db.collection('correcciones').onSnapshot(snap => { CORR = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a,b) => (b.fecha||'').localeCompare(a.fecha||'')); if (S.view === 'aprendizaje') render(); }, () => {});
   if (db) db.collection('aprendizajes').onSnapshot(snap => { APR = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a,b) => (b.creado||'').localeCompare(a.creado||'')); if (S.view === 'aprendizaje') render(); }, () => {});
   if (db) db.collection('kits').onSnapshot(snap => { S.kits = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a,b) => (b.actualizado||'').localeCompare(a.actualizado||'')); if (S.view === 'panel') render(); setTimeout(repararTodosLosKits, 3000); try { migrarRC(); } catch (e) {} }, () => {});
@@ -409,10 +409,46 @@ function vInicio(){
 }
 
 /* ---------- panel ---------- */
+/* Pide en el Panel el "Confeccionado por" de las disciplinas que faltan (por ejemplo MH), para que la portada salga completa. */
+function pedirConfDisc(){
+  if (S.ocultarConfDisc || !db || !S.contratoListo) return null;   // sin el contrato cargado, guardar pisaría teléfonos y firmantes
+  const c = contratoBase(); const faltan = DISCIPLINAS.filter(([d]) => !String(c.confDisc[d].nombre||'').trim());
+  if (!faltan.length) return null;
+  const card = h('div',{class:'card',style:'border:2px solid var(--accent)'}, h('div',{class:'eyebrow',text:'Falta un dato para la portada'}),
+    h('h2',{text:'¿Quién confecciona los procedimientos de ' + faltan.map(([d,l]) => l.toLowerCase() + ' (' + d + ')').join(' y de ') + '?'}),
+    h('p',{class:'sub',text:'Va con nombre y cargo en "Confeccionado por" de la portada de cada procedimiento con ese código. Se guarda una vez y queda para todos. Se puede cambiar después en Datos del contrato.'}));
+  const ins = faltan.map(([d, l]) => { const n = h('input',{class:'in',placeholder:'Nombre','aria-label':'Confecciona ' + l + ': nombre'}), g = h('input',{class:'in',placeholder:'Cargo / función','aria-label':'Confecciona ' + l + ': cargo'});
+    card.append(h('div',{class:'grid2'}, h('div',{style:'font-weight:600;font-size:13px;display:flex;align-items:center;min-height:41px',text:d + ' · ' + l}), n, g)); return [d, n, g]; });
+  const ok = h('span',{class:'sub',role:'status'});
+  card.append(h('div',{class:'row',style:'justify-content:flex-end'}, ok, h('button',{class:'btn',onclick:()=>{ S.ocultarConfDisc = true; render(); },text:'Ahora no'}),
+    h('button',{class:'btn pri',onclick:async()=>{ const c2 = contratoBase(); let n = 0;
+      for (const [d, a, b] of ins) if (a.value.trim()){ c2.confDisc[d] = { nombre: a.value.trim(), cargo: b.value.trim() }; n++; }
+      if (!n){ ok.textContent = 'Escribe al menos un nombre.'; return; }
+      try { await db.doc('config/contrato').set(JSON.parse(JSON.stringify(c2))); S.contrato = c2; S.aviso = 'Guardado: desde ahora sale en la portada de esos procedimientos.'; render(); } catch(e){ S.err = 'No se pudo guardar (' + (e.code||'error') + ').'; render(); } },text:'Guardar'})));
+  return card;
+}
+// Novedades del procedimiento (dic-2026): instrucciones para las prevencionistas, se muestran hasta que pulsan "Entendido".
+const NOVEDAD_PROC = 'kx-novedades-proc-2026-12';
+function novedadesProc(){
+  try { if (localStorage.getItem(NOVEDAD_PROC)) return null; } catch(e){}
+  const li = (b, t) => h('li',{style:'margin:6px 0'}, h('b',{text:b}), ' ' + t);
+  return h('div',{class:'card',style:'border:2px solid var(--accent)'}, h('div',{class:'eyebrow',text:'Novedades del procedimiento'}),
+    h('h2',{text:'Los procedimientos ahora salen como los modelos ME-0045, MM-0020 y SG-0020'}),
+    h('ul',{style:'margin:8px 0 8px 18px;padding:0;font-size:14px;line-height:1.45'},
+      li('Subir tu MIPER corregida:', 'abre el kit, entra a la pestaña Procedimiento y usa "Subir MIPER corregida" (.xlsx o .xlsm). La app reemplaza las tareas y la MIPER del kit por las de tu archivo y arma el procedimiento con ellas. Te dice qué disciplina detectó por el código (ME, MM, MH o SG).'),
+      li('Formato según disciplina:', 'portada, firmas, secciones y anexos salen según el código. ME: 5 Puntos de bloqueo y 6 Desarrollo. MM: 5.1 a 5.6 con herramientas, actividades previas y paso a paso. SG: 5 Desarrollo y 6 Peligros. MH queda con el formato anterior.'),
+      li('Peligros y controles:', 'van por tarea, con los controles agrupados por RF ("RF 04 – …", "Cumplir con RF 04.") y luego "Otros Controles (Riesgos No Fatales)". Salen tal como están escritos en la MIPER.'),
+      li('Permisos de trabajo:', 'los anexos de altura, trabajo en caliente y espacio confinado se agregan solos cuando el kit tiene RF02, trabajo en caliente o RF11.'),
+      li('Quién confecciona los MH:', 'si aún falta, el Panel te pide el nombre y cargo. Se guarda una vez para todos.'),
+      li('Por confirmar:', 'en los procedimientos eléctricos (ME) y de apoyo operacional (SG) ya no van las tablas de herramientas ni de actividades previas, porque sus modelos no las traen. Si deben ir, avísale a Alonso.')),
+    h('div',{class:'row',style:'justify-content:flex-end'}, h('button',{class:'btn pri',onclick:()=>{ try { localStorage.setItem(NOVEDAD_PROC, '1'); } catch(e){} render(); },text:'Entendido'})));
+}
 function vPanel(){
   $main.append(h('div',{class:'row between'},
     h('div',{}, h('div',{class:'eyebrow',text:'Mantenimiento · Chancado Primario y Correas · Contrato 4600031257'}), h('h1',{text:'Kits del contrato'})),
     h('div',{class:'row'}, h('label',{class:'btn',for:'fmapa',style:'display:inline-flex;align-items:center;cursor:pointer'},'Cargar mapa de procesos (.xlsx)'), h('input',{type:'file',id:'fmapa',accept:'.xlsx',style:'position:absolute;width:1px;height:1px;opacity:0',onchange:e=>cargarMapa(e.target.files[0])}), h('button',{class:'btn pri', onclick:nuevaActividad, text:'Crear kit nuevo'}))), ...banner());
+  { const nv = novedadesProc(); if (nv) $main.append(nv); }
+  { const pc = pedirConfDisc(); if (pc) $main.append(pc); }
   const flujo = h('div',{class:'card'}, h('h2',{text:'Cómo se crea un kit'}),
     h('ol',{class:'steps'}, ...['Describir la actividad','Listado con energías y RF','Visto bueno','MIPER y procedimiento','Descargar y firmar'].map((t,i)=>h('li',{text:(i+1)+'. '+t}))),
     h('p',{class:'sub',text:'La app arma el borrador con el criterio de la prevencionista del área. Un prevencionista lo revisa y lo firma antes de usarlo en terreno.'}));
@@ -758,6 +794,8 @@ function tareasBajasSeguro(k){ try { return window.kxSinIA ? tareasBajas(k) : []
 function tareasBajas(k){ const c = k.confMiper || {}; return Object.keys(c).filter(n => c[n] < window.kxSinIA.PAR.baja && k.listado.tareas.some(t => t.n === n)); }
 async function generarProcSinIA(){
   const k = S.cur; S.err = null;
+  // La biblioteca se carga recién al armar listado o MIPER; un kit creado en "Revisar documentos" llega aquí sin ella.
+  if (!(await conBib('Armando el procedimiento'))){ render(); return; }
   const rfs = [...new Set(k.listado.tareas.flatMap(t => t.rf))].sort();
   k.proc = armarProc(window.kxSinIA.armarProc(k), rfs); k.proc.sinIA = true; S.tab = 'proc';
   await guardar(); render();
@@ -1438,11 +1476,11 @@ function botonCroquis(clave){
 function vistaProc(){
   const k = S.cur, p = k.proc;
   const ext = cajaProcExt();
-  if (!p) return h('div',{}, ext, h('div',{class:'qs'}, h('p',{class:'sub',text:k.procExt ? 'También puedes pedirle a la app que redacte su versión con los mismos pasos del listado, para compararla con la tuya.' : 'El procedimiento usa los mismos pasos del listado y los controles críticos del catálogo del área.'}), h('div',{}, h('button',{class:'btn ' + (k.procExt ? '' : 'pri'),disabled:!!S.busy,onclick:generarProcSinIA,text:'Armar procedimiento'}))));
+  if (!p) return h('div',{}, cajaMiperExt(), ext, h('div',{class:'qs'}, h('p',{class:'sub',text:k.procExt ? 'También puedes pedirle a la app que redacte su versión con los mismos pasos del listado, para compararla con la tuya.' : 'El procedimiento usa los mismos pasos del listado y los controles críticos del catálogo del área.'}), h('div',{}, h('button',{class:'btn ' + (k.procExt ? '' : 'pri'),disabled:!!S.busy,onclick:generarProcSinIA,text:'Armar procedimiento'}))));
   const d = h('div',{class:'doc'});
-  d.append(h('h3',{text:'1. Objetivo'}), h('p',{text:p.objetivo||D.base.objetivo}));
+  d.append(h('h3',{text:'1. Objetivo'}), h('p',{text:OBJ_STD}));
   d.append(h('h3',{text:'5 Paso a paso'}), h('p',{class:'sub',text:'Puedes agregar una foto o croquis a cada paso y a cada actividad post. Sale en la columna IMAGEN - CROQUIS del procedimiento.'}),
-    h('ol',{}, ...p.pasos.map(x=>h('li',{}, h('div',{text:x.t}), botonCroquis('paso:' + x.n)))));
+    h('ol',{}, ...p.pasos.map(x=>h('li',{}, h('div',{text:sinNum(x.t)}), botonCroquis('paso:' + x.n)))));
   d.append(h('h3',{text:'5.1 Actividades post mantenimiento'}), h('ol',{}, ...D.base.post.map(([t],i)=>h('li',{}, h('div',{text:t}), botonCroquis('post:' + i)))));
   for (const r of p.rf_tablas){
     d.append(h('h3',{text:r.codigo+' '+r.titulo}));
@@ -1451,7 +1489,7 @@ function vistaProc(){
     d.append(h('ul',{}, ...r.medidas.map(m=>h('li',{text:m})), ...r.preventivos.map(c=>h('li',{}, h('b',{text:c.cod+': '+c.nombre}), c.erosion&&c.erosion.length?h('div',{class:'ero',text:'Erosión: '+c.erosion.slice(0,3).join(' · ')+(c.erosion.length>3?' …':'')}):null)), ...r.mitigadores.map(c=>h('li',{}, h('b',{text:c.cod+': '+c.nombre})))));
   }
   d.append(h('h3',{text:'Anexo E.C.F'}), h('p',{text:p.ecf.join(' · ')||'—'}));
-  return h('div',{}, ext, h('div',{class:'row between'}, h('p',{class:'sub',text:'Vista resumida. La descarga incluye todas las secciones del formato VELTB.'}), h('div',{class:'row'}, iaOk() && !k.loteIA ? h('button',{class:'btn sm',disabled:!!S.busy,title:'Gasta créditos de IA',onclick:()=>generarProc(true),text:'Mejorar redacción con IA'}) : null, h('button',{class:'btn sm',disabled:!!S.busy,onclick:generarProcSinIA,text:'Volver a armar'}))), d);
+  return h('div',{}, cajaMiperExt(), ext, h('div',{class:'row between'}, h('p',{class:'sub',text:'Vista resumida. La descarga incluye todas las secciones del formato VELTB.'}), h('div',{class:'row'}, iaOk() && !k.loteIA ? h('button',{class:'btn sm',disabled:!!S.busy,title:'Gasta créditos de IA',onclick:()=>generarProc(true),text:'Mejorar redacción con IA'}) : null, h('button',{class:'btn sm',disabled:!!S.busy,onclick:generarProcSinIA,text:'Volver a armar'}))), d);
 }
 
 /* ---------- procedimiento hecho por fuera ----------
@@ -1459,6 +1497,35 @@ function vistaProc(){
    y la app saca de él reglas generales de redacción que quedan en prueba en Aprendizaje (aplica: proc). */
 const PROC_EXT_MAX = 5 * 1024 * 1024;
 const extProcExt = n => (String(n || '').match(/\.(docx|pdf)$/i) || ['.docx'])[0].toLowerCase();
+/* MIPER corregida a mano en Excel, dentro del mismo kit: reemplaza la MIPER y el listado del kit por los del archivo, tal como vienen, y arma el procedimiento desde ella. */
+function cajaMiperExt(){
+  const k = S.cur, e = k.miperExt;
+  const inp = h('input',{type:'file',id:'fmiperext',accept:'.xlsm,.xlsx',style:'position:absolute;width:1px;height:1px;opacity:0',onchange:ev=>{ const f = ev.target.files[0]; ev.target.value = ''; if (f) cargarMiperExt(f); }});
+  return h('div',{class:'card',style:'margin-bottom:12px;background:var(--bg)'},
+    h('div',{class:'eyebrow',text:'¿Corregiste la MIPER en Excel?'}), h('h3',{style:'margin:0',text:'Armar el procedimiento desde tu MIPER corregida'}),
+    h('p',{class:'sub',text:'Sube el SIGO-F-006 (.xlsm o .xlsx) de este kit. La MIPER del kit se reemplaza por la tuya tal como viene, y el procedimiento se arma con sus tareas, peligros, medidas y RF.' + (e ? ' Última cargada: ' + e.nombre + ' · ' + new Date(e.fecha || Date.now()).toLocaleDateString('es-CL') + '.' : '')}),
+    h('div',{class:'row'}, h('label',{class:'btn sm' + (k.proc ? '' : ' pri'),for:'fmiperext',style:'display:inline-flex;align-items:center;cursor:pointer' + (S.busy ? ';pointer-events:none;opacity:.5' : '')}, e ? 'Subir otra MIPER corregida' : 'Subir MIPER corregida (.xlsm o .xlsx)'), inp));
+}
+async function cargarMiperExt(file){
+  const k = S.cur; S.err = null; S.aviso = null;
+  let M;
+  try { M = await window.leerMiperDoc(await file.arrayBuffer()); if (!M.filas.length) throw new Error('no encontré filas evaluadas desde la fila 10'); }
+  catch (e){ S.err = 'No pude leer la MIPER: ' + (e.message||'formato no reconocido') + '. Debe ser el SIGO-F-006 en .xlsm o .xlsx.'; render(); return; }
+  const tareas = []; for (const f of M.filas) if (!tareas.find(t => t.n === f.tn)) tareas.push({ n: f.tn, tarea: f.tarea, rnr: 'R', cargos: String(f.cargo||'').split(/\s*[\/,]\s*/).filter(Boolean), dotacion: Number(f.dot)||1, energias: [], linea_fuego: '', evento: '', rf: [], control_principal: '', y_si_falla: '' });
+  const ENT = D.entorno.map(e => e.codigo.split('_')[0]);
+  k.listado = { tareas, preguntas: [], faltantes: [] };
+  k.miper = M.filas.map(f => { const t = tareas.find(x => x.n === f.tn); const r = fila(t, codigoValido(f.cod), f.peligro, f.P, f.C, f.Pr, f.Cr, f.vep + '|' + f.niv, f.vepr + '|' + f.nivr, f.med, f.jer, ENT.includes(String(f.cod).split('_')[0])); r.filaOrig = f.fila; if (f.resp) r.resp = f.resp; return r; });
+  sincronizarRF(k); k.rfAgregados = []; k.aprobado = true; k.confMiper = {};
+  k.miperIA = { completa: true, sinIA: true, fecha: new Date().toISOString() };
+  k.miperExt = { nombre: file.name, fecha: new Date().toISOString(), quien: quienSoy() };
+  if (!k.codigo){ const cod = ((String(M.actividad||'') + ' ' + file.name).match(/VELTB-P-[A-Z0-9]+-[A-Z]{2,3}-\d{3,4}/i) || [])[0]; if (cod) k.codigo = cod.toUpperCase(); }
+  k.proc = null;
+  await generarProcSinIA();
+  if (k.proc){ const d = DISCIPLINAS.find(([x]) => x === disciplinaDe(k.codigo)), F = firmasKit(k).confecciona;
+    S.aviso = 'Listo: la MIPER del kit es ahora la de ' + file.name + ' (' + tareas.length + ' tareas, ' + k.miper.length + ' filas) y el procedimiento se armó desde ella. '
+      + (d ? 'Disciplina ' + d[1].toLowerCase() + ' (' + d[0] + '): confecciona ' + (F.nombre ? F.nombre + (F.cargo ? ', ' + F.cargo : '') : '(falta el nombre, complétalo en el Panel o en Datos del contrato)') + '.' : 'No reconocí la disciplina en el código ' + (k.codigo || '(sin código)') + ': "Confeccionado por" sale con los datos generales del contrato.');
+    render(); }
+}
 function cajaProcExt(){
   const k = S.cur, e = k.procExt;
   const inp = h('input',{type:'file',id:'fprocext',accept:'.docx,.pdf',style:'position:absolute;width:1px;height:1px;opacity:0',onchange:ev=>{ const f = ev.target.files[0]; ev.target.value = ''; if (f) cargarProcExt(f); }});
@@ -1813,13 +1880,19 @@ async function bajarInformeRevision(){
 
 /* ---------- datos del contrato (editables) ---------- */
 const ROLES = [['confecciona','Confeccionado por'],['cphs','Toma conocimiento Comité Paritario'],['aprueba','Aprobado por Administrador de Contrato'],['revisa','Revisado por Jefe Depto. Prevención de Riesgos']];
+/* Disciplina por el código del procedimiento (VELTB-P-CRT208-ME-0045 → ME). Quién confecciona cambia según la disciplina
+   (formatos actualizados de dic-2026 que mandó la prevencionista: ME-0045, MM-0020, SG-0020). */
+const DISCIPLINAS = [['ME','Eléctrica',{nombre:'Claudio Barrera',cargo:'Supervisor eléctrico'}],['MM','Mecánica',{nombre:'Delio Cepeda',cargo:'Supervisor de turno'}],['MH','Hidráulica',{nombre:'',cargo:''}],['SG','Apoyo operacional',{nombre:'Alexis Arancibia',cargo:'Supervisor Aseo Industrial'}]];
+const disciplinaDe = codigo => (String(codigo||'').toUpperCase().match(/-(ME|MM|MH|SG)-\d/) || [])[1] || '';
 function contratoBase(){
   const c = JSON.parse(JSON.stringify(S.contrato || {}));
+  c.confDisc = c.confDisc || {}; for (const [d,, def] of DISCIPLINAS) c.confDisc[d] = c.confDisc[d] || { ...def };
   if (!Array.isArray(c.telefonos) || !c.telefonos.length) c.telefonos = D.base.telefonos.map(t => [t[0], '', '']);
   c.firmas = c.firmas || {}; for (const [r] of ROLES) c.firmas[r] = c.firmas[r] || { nombre:'', cargo:'' };
   return c;
 }
-function firmasKit(k){ const c = contratoBase(); const f = {}; for (const [r] of ROLES){ const x = (k.firmas||{})[r] || {}; f[r] = { nombre: x.nombre || c.firmas[r].nombre || '', cargo: x.cargo || c.firmas[r].cargo || '' }; } return f; }
+function firmasKit(k){ const c = contratoBase(); const f = {}; const disc = c.confDisc[disciplinaDe(k.codigo)];
+  for (const [r] of ROLES){ const x = (k.firmas||{})[r] || {}; const base = r === 'confecciona' && disc && (disc.nombre || disc.cargo) ? disc : c.firmas[r]; f[r] = { nombre: x.nombre || base.nombre || '', cargo: x.cargo || base.cargo || '' }; } return f; }
 function vContrato(){
   const c = contratoBase();
   const inp = (val, ph, on, lbl) => { const e = h('input',{class:'in',placeholder:ph,'aria-label':lbl||ph}); e.value = val || ''; e.addEventListener('input',()=>on(e.value)); return e; };
@@ -1833,6 +1906,8 @@ function vContrato(){
     h('div',{class:'grid2'}, ...[['f','Femenino'],['m','Masculino'],['nb','No binario']].map(([kk,l])=>h('label',{class:'f'}, l, inp(c.dotacion[kk],'0',v=>c.dotacion[kk]=v,l)))));
   const fir = h('div',{class:'card'}, h('h2',{text:'Firmantes de la portada'}));
   for (const [r,l] of ROLES) fir.append(h('div',{class:'grid2'}, h('div',{style:'font-weight:600;font-size:13px;display:flex;align-items:center;min-height:41px',text:l}), inp(c.firmas[r].nombre,'Nombre',v=>c.firmas[r].nombre=v,l+': nombre'), inp(c.firmas[r].cargo,'Cargo / función',v=>c.firmas[r].cargo=v,l+': cargo')));
+  fir.append(h('h3',{style:'margin:14px 0 4px',text:'Confeccionado por, según la disciplina del código'}), h('p',{class:'sub',text:'Va con nombre y cargo en la portada del procedimiento. La app lo elige por el código: -ME- eléctrica, -MM- mecánica, -MH- hidráulica, -SG- apoyo operacional. Si la disciplina está en blanco, usa el "Confeccionado por" de arriba.'}));
+  for (const [d, l] of DISCIPLINAS) fir.append(h('div',{class:'grid2'}, h('div',{style:'font-weight:600;font-size:13px;display:flex;align-items:center;min-height:41px',text:d + ' · ' + l}), inp(c.confDisc[d].nombre,'Nombre',v=>c.confDisc[d].nombre=v,'Confecciona ' + l + ': nombre'), inp(c.confDisc[d].cargo,'Cargo / función',v=>c.confDisc[d].cargo=v,'Confecciona ' + l + ': cargo')));
   const ok = h('span',{class:'sub',role:'status'});
   $main.append(tel, dot, fir, h('div',{class:'row',style:'justify-content:flex-end'}, ok, h('button',{class:'btn pri',disabled:!db,onclick:async()=>{ try { await db.doc('config/contrato').set(JSON.parse(JSON.stringify(c))); S.contrato = c; ok.textContent = 'Guardado.'; } catch(e){ S.err = 'No se pudo guardar ('+(e.code||'error')+').'; render(); } },text:'Guardar datos del contrato'})));
 }
@@ -2205,7 +2280,7 @@ async function bajarMiperOficial(){
   } catch (e) { S.busy = null; S.err = 'No se pudo armar la MIPER oficial (' + (e.message||'error') + '). El kit queda guardado; avisa al administrador.'; render(); }
 }
 const X = s => String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-function run(t, o={}){ return `<w:r><w:rPr>${o.b?'<w:b/>':''}${o.u?'<w:u w:val="single"/>':''}${o.color?`<w:color w:val="${o.color}"/>`:''}<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="${(o.size||11)*2}"/></w:rPr><w:t xml:space="preserve">${X(t)}</w:t></w:r>`; }
+function run(t, o={}){ return `<w:r><w:rPr>${o.b?'<w:b/>':''}${o.u?'<w:u w:val="single"/>':''}${o.color?`<w:color w:val="${o.color}"/>`:''}<w:rFonts w:ascii="Tahoma" w:hAnsi="Tahoma" w:cs="Tahoma"/><w:sz w:val="${Math.round((o.size||11)*2)}"/></w:rPr><w:t xml:space="preserve">${X(t)}</w:t></w:r>`; }
 function para(t, o={}){
   const ppr = `<w:pPr>${o.style?`<w:pStyle w:val="${o.style}"/>`:''}${o.keep?'<w:keepNext/>':''}<w:spacing w:before="${o.before||0}" w:after="${o.after==null?60:o.after}"/>${o.ind?`<w:ind w:left="${o.ind}" w:hanging="${o.hang||0}"/>`:''}${o.jc?`<w:jc w:val="${o.jc}"/>`:''}${o.pb?'<w:pageBreakBefore/>':''}</w:pPr>`;
   const runs = Array.isArray(t) ? t.map(x=>typeof x==='string'?run(x,o):run(x.t,{...o,...x})).join('') : run(t,o);
@@ -2222,7 +2297,7 @@ function tbl(widths, rows, o={}){
       const span = c && c.span ? `<w:gridSpan w:val="${c.span}"/>` : '';
       const w = c && c.span ? widths.slice(ci, ci+c.span).reduce((a,b)=>a+b,0) : widths[ci];
       const fill = head ? (o.head==='black'?'000000':'D9D9D9') : (c&&c.fill)||null;
-      const body = c && c.xml ? c.xml : para(c && c.t!=null ? c.t : (c==null?'':c), {b: head || (c&&c.b), color: head&&o.head==='black'?'FFFFFF':null, size: head?9:8.5, jc: head?'center':(c&&c.jc)||null, after:20});
+      const body = c && c.xml ? c.xml : para(c && c.t!=null ? c.t : (c==null?'':c), {b: head || (c&&c.b), color: head&&o.head==='black'?'FFFFFF':null, size: o.size || (head?9:8.5), jc: head?'center':(c&&c.jc)||null, after:20});
       return `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${span}${fill?`<w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>`:''}<w:vAlign w:val="${(c&&c.top)?'top':'center'}"/></w:tcPr>${body}</w:tc>`;
     }).join('')}</w:tr>`;
   }).join('');
@@ -2233,6 +2308,10 @@ const H2 = t => para(t,{style:'Heading2',b:true,before:120,after:60});
 /* Definiciones de SODI y PTEE del procedimiento ME-0060 (solo procedimientos eléctricos). */
 const DEF_SODI = [['SODI:','Solicitud de Desconexión e Intervención para realizar trabajos eléctricos.'],['Responsable:','Dueño del activo, equipo y/o instalaciones, o quien éste último formalmente defina (mediante email, carta contrato, nota interna, minuta de reunión u otro documento, que se adjuntará a la SODI), pudiendo ser personal eléctrico del área, de operación, mantenimiento, contratista, construcción o proyecto, responsable de las instalaciones y/o equipos, que autoriza y entrega éstos para su intervención. Debe solicitar la participación del especialista eléctrico en la desenergización y energización del equipo.'],['Ejecutor:','Persona a cargo de la intervención, interna o externa autorizada (con licencia eléctrica (LE) vigente), que tiene la responsabilidad de realizar una intervención y que puede tener personal a su cargo para ello. Debe verificar siempre que la energía del sistema a intervenir sea cero (los equipos e instrumentos de verificación deben contar con sus calibraciones, revisiones al día y certificaciones cuando sea el caso), y detallar claramente los equipos, fuentes de energía y detalle exacto de puntos de bloqueo en la SODI.'],['Especialista:','Persona especialista eléctrico interna o externa autorizada (con licencia eléctrica (LE) vigente), con competencia en equipos y/o instalaciones del área a intervenir, quien desenergizará/energizará y aislará la fuente de energía comprobando que su potencial, voltaje, corriente, potencia o energía sea cero.'],['Intervención:','Acción de tomar contacto con todo o parte de los componentes de un equipo, accionamiento o circuito de proceso, por personas que van a realizar una actividad de mantenimiento, reparación, limpieza, inspección, calibración, ajuste o cualquier otra que implique un mínimo contacto o proximidad con los sistemas eléctricos.'],['Estado de energía cero:','Eliminación y/o control de flujo total de energías peligrosas antes y durante la intervención, que pudieran poner en movimiento el equipo o parte del mismo, con el potencial de generar un accidente.'],['Maniobra:','Toda acción que implica apertura y cierre de equipos eléctricos en el Sistema Eléctrico de Potencia (SEP).']];
 const DEF_PTEE = [['Permiso de Trabajo para Equipos Energizados (PTEE):','Documento que establece la secuencia de pasos a seguir para intervenir un equipo energizado. Debe ser completado en forma obligatoria por el personal que realizará la intervención.'],['Equipo energizado:','Equipo que presenta un nivel de voltaje o tensión superior a 50 V.'],['Responsable del activo:','Dueño del activo, equipo y/o instalaciones, o quien éste último defina formalmente (mediante email, carta contrato, nota interna, minuta de reunión u otro documento), pudiendo ser personal eléctrico del área de operación, mantenimiento, contratista, construcción o proyecto; es además el responsable de las instalaciones y/o equipos, y quien autoriza y entrega éstos para su intervención.'],['Ejecutor de la maniobra:','Persona especialista capacitada y autorizada para desarrollar la apertura y cierre de los interruptores y desconectadores, de acuerdo con un procedimiento, instructivo y/o guía de maniobra, con licencia eléctrica (LE) vigente. Puede ser personal propio o externo, y debe verificar siempre que se realice la verificación de energía cero en el sistema a intervenir.'],['Responsable de la actividad:','Persona responsable de la actividad de mantenimiento, quien asegura que la aislación, bloqueo, verificación de energía cero, puesta a tierra y la actividad en sí se desarrollen de acuerdo con la planificación, siguiendo los procedimientos, instructivos, estándares y normas establecidas. Debe asegurar que los equipos e instrumentos de verificación cuenten con sus calibraciones, revisiones y certificaciones al día, y detallar claramente los equipos, fuentes de energía y detalle exacto de puntos de bloqueo en la PTEE.'],['Especialista electricista:','Persona autorizada y con licencia eléctrica (LE) vigente para ejecutar las acciones de aislación, energización, desenergización, verificación de energía cero, bloqueo y mantención.'],['Intervención:','Acción de tomar contacto con todo o parte de los componentes de un equipo, accionamiento o circuito de proceso, por personas que van a realizar una actividad de mantenimiento, reparación, limpieza, inspección, calibración, ajuste o cualquier otra que implique un mínimo contacto con la instalación eléctrica o parte de ella.'],['Estado de energía cero:','Eliminación y/o control de flujo total de energías peligrosas antes y durante la intervención, que pudieran poner en movimiento el equipo o parte de este, con el potencial de generar un accidente.']];
+/* Objetivo estándar de los procedimientos del contrato (igual en ME-0045, MM-0020 y SG-0020, dic-2026). */
+const OBJ_STD = 'Establecer y mantener un procedimiento de trabajo estándar para la ejecución segura y controlada de las actividades de mantenimiento del contrato en las áreas de Chancado Primario y Correas de la División Radomiro Tomic, asegurando la identificación, peritaje, control y reducción de riesgos durante todas las etapas del trabajo (planificación, preparación, intervención, verificación y cierre), con el fin de prevenir incidentes, proteger a las personas, equipos e instalaciones, y garantizar el cumplimiento de los requisitos del mandante, la normativa vigente y los estándares corporativos aplicables.';
+/* Quita la numeración que trae la tarea desde la MIPER ("1.1 Se debe…"), porque el procedimiento ya la numera. */
+const sinNum = t => String(t||'').replace(/^\s*\d+(\.\d+)*\.?\s+(?=\D)/, '');
 function bajarProc(){
   const k = S.cur, p = k.proc, B = D.base;
   if (p){ p.codigo = k.codigo || p.codigo; p.titulo = k.titulo || p.titulo; p.revision = String(Number(k.revision)||0); }
@@ -2248,20 +2327,22 @@ function bajarProc(){
   let x = '';
   // portada
   for (let i=0;i<8;i++) x += para('');
-  x += para(p.titulo,{b:true,size:14,jc:'center',after:0}) + para(p.codigo,{b:true,size:14,jc:'center',after:0});
+  const TIT = String(p.titulo||'').toLocaleUpperCase('es-CL');
+  x += para(TIT,{b:true,size:13.5,jc:'center',after:0}) + para(p.codigo,{b:true,size:13.5,jc:'center',after:0});
   for (let i=0;i<10;i++) x += para('');
   const firma = l => l.map(([t,b])=>para(t,{b:!!b,u:b===2,after:60})).join('');
   const hoy = new Date(), dd = n => String(n).padStart(2,'0');
   const emision = dd(hoy.getDate()) + '/' + dd(hoy.getMonth()+1) + '/' + hoy.getFullYear(), vigencia = dd(hoy.getDate()) + '/' + dd(hoy.getMonth()+1) + '/' + (hoy.getFullYear()+3);
   // Firmas en blanco: quien firma cambia según el área (pedido de la prevencionista, formato ME-0060).
-  x += tbl([5300,5300],[[{xml:firma([['Confeccionado por:',1],['Nombre/s: ______________________________'],['Cargo/Función: _________________________'],['Firma/s: _______________________________'],[''],['Toma de conocimiento CPHS:',1],['Nombre: ________________________________'],['Cargo: _________________________________'],[''],['Fecha de emisión/actualización: '+emision],['Vigencia: '+vigencia]]),top:1},{xml:firma([['Aprobado por: Administrador de Contrato',2],['Nombre: _______________________________'],['Cargo: ________________________________'],['Firma: ________________________________'],[''],['Revisado por: Jefe depto. de prevención de riesgos',2],['Cargo: ________________________________'],['Firma: ________________________________']]),top:1}],[{t:'La impresión de este documento es copia No Controlada',span:2,jc:'center'}]]);
+  const Fp = firmasKit(S.cur).confecciona;   // formato dic-2026: confecciona con nombre y cargo; el resto en blanco
+  x += tbl([5300,5300],[[{xml:firma([['Confeccionado por:',1],['Nombre/s: ' + (Fp.nombre || '______________________________')],['Cargo/Función: ' + (Fp.cargo || '_________________________')],['Firma/s: _______________________________'],[''],['Toma de conocimiento CPHS:',1],['Nombre/s: ______________________________'],['Firma/s: _______________________________'],[''],['Fecha de emisión/actualización: '+emision],['Vigencia: '+vigencia]]),top:1},{xml:firma([['Aprobado por: Administrador de Contrato',1],['Nombre: _______________________________'],['Cargo: ________________________________'],['Firma: ________________________________'],[''],['Revisado por: jefe depto. Prevención de Riesgos',1],['Nombre: _______________________________'],['Cargo: ________________________________'],['Firma: ________________________________']]),top:1}],[{t:'La Impresión de este documento es copia No Controlada',span:2,jc:'center'}]],{size:11});
   // historial e índice
   x += para('HISTORIAL DEL CAMBIO',{b:true,pb:true,after:80});
-  x += tbl([1200,5600,1600,2000],[['REVISIÓN','CONTROL DEL CAMBIO','ÍTEM','FECHA DEL CAMBIO'],...p.historial.map(r=>r.map(String))],{head:'gray'});
+  x += tbl([1200,5600,1600,2000],[['REVISION','CONTROL DEL CAMBIO','ITEM','FECHA DEL CAMBIO'],...p.historial.map(r=>r.map(String))],{head:'gray',size:11});
   x += para('TABLA DE CONTENIDO',{b:true,after:60});
   x += `<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \\o "1-2" \\h \\z \\u </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Actualiza el índice: clic derecho → Actualizar campo.</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>`;
   // 1-4
-  x += para('',{pb:true}) + H1('1. OBJETIVO') + para(p.objetivo||B.objetivo,{ind:450,jc:'both'});
+  x += para('',{pb:true}) + H1('1. OBJETIVO') + para(OBJ_STD,{ind:450,jc:'both'});
   x += H1('2. ALCANCE') + B.alcance.map(a=>para(a.replace('{titulo}',p.titulo),{ind:450,jc:'both'})).join('');
   x += H1('3. RESPONSABILIDADES') + tbl([2900,7700],[['FUNCIÓN','RESPONSABILIDADES'],...B.responsabilidades.map(([f,it])=>[{t:f,b:true},{xml:it.map(i=>bullet(i,{size:10,ind:300})).join('')}])],{head:'gray'});
   // Procedimientos eléctricos (código -ME-): definiciones y anexos de SODI y PTEE, como el ME-0060.
@@ -2274,50 +2355,114 @@ function bajarProc(){
   const CQ = k.croquis || {}, CQmal = [], fotoCq = clave => { const I = CQ[clave]; if (!I) return ''; if (!deB64Seguro(I.b64)){ CQmal.push(clave.replace('paso:','paso ').replace(/post:(\d+)/, (m,i) => 'post ' + (Number(i)+1))); return ''; } const n = 'croquis_' + clave.replace(/\W/g,'_'); const alto = Math.min(8, 5.8 * I.h / I.w); return {xml:`<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr>${img(n, 5.8, I.h / I.w * 5.8 > 8 ? alto : 0, I)}</w:p>`}; };
   const CROQ = [7000,3600], croquis = filas => tbl(CROQ,[['DESCRIPCIÓN DE LA TAREA','IMAGEN - CROQUIS'],...filas.map(([f,cl])=>[{xml:f,top:1},fotoCq(cl)])],{head:'black'});
   const sub = t => para(t,{b:true,before:120,after:40,keep:true});
-  x += H1('5. DESARROLLO DE LA ACTIVIDAD');
-  x += sub('Puntos de bloqueo') + para(B.bloqueo_intro);
-  for (const b of p.bloqueo) x += tbl([2200,3400,2800,2200],[['ÁREA DE TRABAJO','EQUIPOS A BLOQUEAR','TAG EQUIPOS','SALA ELÉCTRICA'],...b.filas.map((f,i)=>[{t:i?'':b.area,b:true},f[0],f[1]||'[completar TAG]',f[2]])],{head:'black'});
-  x += para(B.bloqueo_nota) + para('NOTA: En base a:',{b:true}) + B.bloqueo_base.map(t=>bullet(t)).join('');
-  x += sub('Herramientas, materiales y EPP');
-  const R = p.recursos, caja = (t,l)=>({top:1, xml: para(t,{b:true,after:40}) + (l.length?l:['[completar]']).map(i=>bullet(i,{sym:'✓',size:10,ind:300})).join('')});
-  x += tbl([5300,5300],[[caja('INSUMOS',R.insumos),caja('HERRAMIENTAS',R.herramientas)],[caja('EQUIPOS DE APOYO',R.equipos_apoyo),caja('REPUESTOS',R.repuestos)],[caja('ELEMENTOS DE PROTECCIÓN PERSONAL',[...new Set([...B.epp_base,...R.epp])]),caja('EQUIPOS DE PROTECCIÓN PERSONAL ESPECÍFICOS',R.epp_especificos)]]);
-  x += sub('Actividades previas al mantenimiento') + para('Antes de ejecutar el trabajo se deben realizar las siguientes tareas:') + B.previas.map(([t,d])=>para(t,{b:true,before:60,after:20})+para(d,{jc:'both'})).join('');
-  x += sub('Paso a paso de la actividad') + croquis(p.pasos.map(s=>[para(s.n+'  '+s.t,{size:10,ind:500,hang:500,after:20}),'paso:'+s.n]));
-  x += H2('5.1 ACTIVIDADES POST MANTENIMIENTO.') + B.post.map(([t,d],i)=>para(t,{b:true,before:120,after:40,keep:true}) + croquis([[para(d,{size:10,jc:'both'}),'post:'+i]])).join('');
-  // 6 (formato ME-0060): una fila por tarea con sus peligros y controles, sacada de la MIPER
-  x += H1('6. PELIGROS, RIESGOS Y CONTROLES.');
+  // Estructura de las secciones 5 y 6 según la disciplina, como los modelos de dic-2026:
+  // ME-0045 (5 Puntos de bloqueo, 6 Desarrollo), MM-0020 (5.1 a 5.6 y 6 Gestión de residuos), SG-0020 (5 Desarrollo, 6 Peligros).
+  const DISC = disciplinaDe(p.codigo);
+  const H2b = t => para(t,{style:'Heading2',b:true,before:200,after:80,keep:true});
+  const tablaBloqueo = () => p.bloqueo.map(b => tbl([2400,2200,3400,2600],[['EQUIPO','SALA','COMPONENTE','TAG'],...b.filas.map((f,i)=>[{t:i?'':b.area,b:!i},i?'':(f[2]||''),f[0],f[1]||'[completar TAG]'])],{head:'black'})).join('');
+  const notaBloqueo = () => para(B.bloqueo_nota,{jc:'both'}) + para('NOTA: En Base a:',{b:true}) + B.bloqueo_base.map(t=>bullet(t)).join('');
+  const recursos = () => { const R = p.recursos, caja = (t,l)=>({top:1, xml: para(t,{b:true,after:40}) + (l.length?l:['[completar]']).map(i=>bullet(i,{sym:'✓',size:10,ind:300})).join('')});
+    return tbl([5300,5300],[[caja('INSUMOS',R.insumos),caja('HERRAMIENTAS',R.herramientas)],[caja('EQUIPOS DE APOYO',R.equipos_apoyo),caja('REPUESTOS',R.repuestos)],[caja('ELEMENTOS DE PROTECCIÓN PERSONAL',[...new Set([...B.epp_base,...R.epp])]),caja('EQUIPOS DE PROTECCIÓN PERSONAL ESPECÍFICOS',R.epp_especificos)]]); };
+  const previas = () => para('Antes de ejecutar el trabajo se deben realizar las siguientes tareas:') + B.previas.map(([t,d])=>para(t,{b:true,before:60,after:20})+para(d,{jc:'both'})).join('');
+  const pasosCroquis = () => croquis(p.pasos.map(s=>[para(s.n+'  '+sinNum(s.t),{size:10,ind:500,hang:500,after:20}),'paso:'+s.n]));
+  // MM-0020: paso a paso en una sola columna, salvo que el kit tenga fotos o croquis de los pasos.
+  const pasosLista = () => p.pasos.some(s => CQ['paso:'+s.n]) ? pasosCroquis() : tbl([10600],[[{t:'DESCRIPCIÓN DE LA TAREA',b:true}],[{top:1, xml: p.pasos.map(s=>para('- '+String(s.n).replace(/\.$/,'')+'. '+sinNum(s.t),{ind:300,hang:300,after:40,jc:'both'})).join('')}]],{head:'black'});
+  const postMant = () => B.post.map(([t,d],i)=>para(t,{b:true,before:120,after:40,keep:true}) + croquis([[para(d,{size:10,jc:'both'}),'post:'+i]])).join('');
+  const residuos = titulo => (titulo ? H2b(titulo) : '') + tbl([5300,5300],[['RIESGO','MEDIDA DE CONTROL'],[{xml:B.residuos[0].map((t,i)=>bullet(t,{sym:(i+1)+'.',size:10,ind:300})).join(''),top:1},{xml:B.residuos[1].map((t,i)=>bullet(t,{sym:(i+1)+'.',size:10,ind:300})).join(''),top:1}]],{head:'black'});
+  if (DISC === 'ME'){
+    x += H1('5. PUNTOS DE BLOQUEO') + para('Será responsabilidad del supervisor Berliam el bloqueo de los siguientes equipos para la realización de la actividad:',{jc:'both'}) + tablaBloqueo();
+    x += H1('6. DESARROLLO DE LA ACTIVIDAD.') + pasosCroquis();
+    x += H2b('6.1 ACTIVIDADES POST MANTENIMIENTO.') + postMant();
+    x += H2b('6.2 PELIGROS, RIESGOS Y CONTROLES.') + seccionPeligros('TAREA') + residuos('6.3 GESTIÓN DE RESIDUOS');
+  } else if (DISC === 'MM'){
+    x += H1('5. DESARROLLO DE LA ACTIVIDAD');
+    x += H2b('5.1 PUNTOS DE BLOQUEO') + para('Será responsabilidad del supervisor el bloqueo de los siguientes equipos para la realización de la actividad',{jc:'both'}) + tablaBloqueo() + notaBloqueo();
+    x += H2b('5.2 HERRAMIENTAS, MATERIALES Y EPP') + recursos();
+    x += H2b('5.3 ACTIVIDADES PREVIAS AL MANTENIMIENTO') + previas();
+    x += H2b('5.4 PASO A PASO DE LA ACTIVIDAD') + pasosLista();
+    x += H2b('5.5 PELIGROS, RIESGOS Y CONTROLES') + seccionPeligros('ACTIVIDAD');
+    x += H2b('5.6 ACTIVIDADES POST MANTENIMIENTO') + postMant();
+    x += H1('6. GESTIÓN DE RESIDUOS') + residuos('');
+  } else if (DISC === 'SG'){
+    x += H1('5. DESARROLLO DE LA ACTIVIDAD') + pasosCroquis();
+    x += H2b('5.1 ACTIVIDADES POST MANTENIMIENTO') + postMant();
+    x += H1('6. PELIGROS, RIESGOS Y CONTROLES') + seccionPeligros('TAREA') + residuos('6.1 GESTIÓN DE RESIDUOS');
+  } else {
+    x += H1('5. DESARROLLO DE LA ACTIVIDAD');
+    x += sub('Puntos de bloqueo') + para(B.bloqueo_intro) + tablaBloqueo() + notaBloqueo();
+    x += sub('Herramientas, materiales y EPP') + recursos();
+    x += sub('Actividades previas al mantenimiento') + previas();
+    x += sub('Paso a paso de la actividad') + pasosCroquis();
+    x += H2('5.1 ACTIVIDADES POST MANTENIMIENTO.') + postMant();
+    x += H1('6. PELIGROS, RIESGOS Y CONTROLES.') + seccionPeligros('TAREA') + residuos('6.1 GESTIÓN DE RESIDUOS');
+  }
+  // Peligros, riesgos y controles (modelos dic-2026): una fila por tarea; peligros con "(RF xx)";
+  // medidas agrupadas por RF ("RF 04 – Nombre:" y líneas "- ...", "Cumplir con RF 04.") y luego
+  // "Otros Controles (Riesgos No Fatales):" con "- Título: medidas".
+  function seccionPeligros(col1){
   const tareas = (k.listado && k.listado.tareas) || [];
   if (Array.isArray(k.miper) && k.miper.length && tareas.length){
     const rfDe = f => { const m = String(f.codigo||'').match(/_R[CF](\d\d)(_|$)/); return m ? 'RF' + m[1] : null; };
-    const lineas = t => String(t||'').split('\n').map(l=>l.replace(/^\s*[-•·]\s*/,'').trim()).filter(Boolean);
-    const esTitulo = l => /^(RF ?\d\d|[A-Z]{1,2}\d{1,2}\b)/.test(l) && l.length < 140;
-    const control = (f, rf, maxItems) => {
-      let ls = lineas(f.medidas), tit = '';
-      if (ls.length && esTitulo(ls[0])) tit = ls.shift().replace(/:\s*$/,'').replace(/\s+/g,' ');
-      if (!tit) tit = rf ? 'RF ' + rf.slice(2) + ' – ' + (RF_NOMBRES[rf]||(D.rfcat[rf]||{}).nombre||'') : 'Control Operacional Específico';
-      if (maxItems) ls = ls.filter(l=>!/:\s*$/.test(l)).slice(0, maxItems);
-      const cuerpo = ls.map(l => /[.:;]$/.test(l) ? l : l + '.').join(' ').replace(/:\./g,':');
-      return `<w:p><w:pPr><w:spacing w:after="60"/><w:ind w:left="300" w:hanging="200"/><w:jc w:val="both"/></w:pPr>${run('• ',{size:10})}${run(tit+': ',{b:true,size:10})}${run(cuerpo + (rf && !/cumplir con rf/i.test(cuerpo) ? ' Cumplir con ' + rf + '.' : ''),{size:10})}</w:p>`;
-    };
+    const lineas = t => String(t||'').split('\n').map(l=>l.replace(/^\s*[-•·●]\s*/,'').trim()).filter(Boolean);
+    const S11 = {size:11, after:20, jc:'both'};
+    const conPunto = l => /[.:;]$/.test(l) ? l : l + '.';
+    // "Etiqueta: texto" → etiqueta en negrita (Eliminar:, Ingeniería:, CCP1:, EPP:, ...)
+    const linea = l => { const m = l.match(/^([^:.]{1,40}):\s+(\S.*)$/); return para(m ? [{t:'- '},{t:m[1]+':',b:true},{t:' '+conPunto(m[2])}] : '- '+conPunto(l), S11); };
+    const tituloRF = (rf, ls) => { const t = ls.length && ls[0].match(/^RF ?(\d\d)\s*[–-]\s*(.+?):?$/); return t && ('RF' + t[1]) === rf ? 'RF ' + t[1] + ' – ' + t[2] : 'RF ' + rf.slice(2) + ' – ' + (RF_NOMBRES[rf]||(D.rfcat[rf]||{}).nombre||''); };
+    const esEncabezado = l => /:\s*$/.test(l) || /^(RF ?\d\d|R[CF] ?\d\d\b)/.test(l) || /^(controles?( críticos?)? (preventivos?|mitigadores?)|control crítico (preventivo|mitigador)|controles (no )?críticos.*|controles críticos y específicos|otros controles.*):?$/i.test(l);
     const filas6 = tareas.map(t => {
       const fs = k.miper.filter(f => String(f.tarea_n) === String(t.n));
-      const crit = fs.filter(f => rfDe(f) || !f.entorno), noCrit = fs.filter(f => f.entorno && !rfDe(f));
-      const pel = [...new Set(fs.map(f => String(f.peligro||'').trim()).filter(Boolean))];
-      let m = para('Controles Críticos y Específicos:',{b:true,size:10,after:40}) + (crit.map(f => control(f, rfDe(f))).join('') || para('[completar]',{size:10}));
-      if (noCrit.length) m += para('Controles No Críticos (Resumidos):',{b:true,size:10,before:80,after:40}) + noCrit.map(f => control(f, null, 4)).join('');
-      return [{xml: para(t.n + '. ' + t.tarea,{size:10}), top:1}, {xml: pel.map(l=>bullet(l.replace(/\.?$/,'.'),{size:10,ind:300})).join(''), top:1}, {xml:m, top:1}];
+      const porRF = new Map(), otros = new Map();
+      for (const f of fs){
+        const rf = rfDe(f), ls = lineas(f.medidas);
+        if (rf){
+          const g = porRF.get(rf) || { tit: tituloRF(rf, ls), ls: [] };
+          for (const l of ls) if (!esEncabezado(l) && !g.ls.includes(l)) g.ls.push(l);
+          porRF.set(rf, g);
+        } else {
+          // Primera línea corta sin punto final = título (p. ej. "Caídas al Mismo Nivel"); si no, el peligro.
+          let tit = '', cuerpo = ls.slice();
+          if (cuerpo.length > 1 && cuerpo[0].length < 70 && !/[.;]$/.test(cuerpo[0]) && !/^R[FC] ?\d\d/.test(cuerpo[0])) tit = cuerpo.shift().replace(/:\s*$/,'').replace(/^[A-Z]{1,2}\d{1,2}\s+/,'');
+          cuerpo = cuerpo.filter(l => !esEncabezado(l));
+          if (!tit) tit = String(f.peligro||'').trim().replace(/\.$/,'');
+          // Resumido como en los modelos: hasta 4 medidas (se saltan rótulos sueltos como "Eliminación"), máx. ~400 caracteres.
+          let res = '';
+          for (const l of cuerpo.filter(l => l.split(/\s+/).length >= 4).slice(0, 4).map(l => l.replace(/[.;]\s*$/,''))){ if (res && (res + '; ' + l).length > 400) break; res += (res ? '; ' : '') + l; }
+          if (!otros.has(tit)) otros.set(tit, res);
+        }
+      }
+      let m = '';
+      for (const [rf, g] of porRF){
+        m += para(g.tit + ':', {b:true, size:11, after:20});
+        const ls = g.ls.slice(), n = 'RF ' + rf.slice(2);
+        if (!ls.some(l => /cumplir con rf ?\d/i.test(l))) ls.push('Cumplir con ' + n + '.');
+        m += ls.map(linea).join('');
+      }
+      if (otros.size){
+        m += para('Otros Controles (Riesgos No Fatales):', {b:true, size:11, before:porRF.size?60:0, after:20});
+        for (const [tit, c] of otros) m += para([{t:'- '},{t:tit+': ',b:true},{t:c ? conPunto(c) : '[completar]'}], S11);
+      }
+      const pel = [], vistos = new Set();
+      for (const f of fs){
+        const tx = String(f.peligro||'').trim().replace(/\.\s*$/,''), rf = rfDe(f);
+        if (!tx || vistos.has(tx)) continue; vistos.add(tx);
+        const conRF = rf && !/\(R[FC] ?\d\d\)/.test(tx);
+        pel.push(para([{t:'•  '},{t:tx + (conRF ? ' ' : '.')},...(conRF ? [{t:'(RF ' + rf.slice(2) + ').',b:true}] : [])], {size:11, ind:240, hang:240, after:40}));
+      }
+      return [{xml: para(t.n + '. ' + sinNum(t.tarea),{size:11}), top:1}, {xml: pel.join(''), top:1}, {xml: m || para('[completar]',{size:11}), top:1}];
     });
-    x += tbl([2000,2900,5700],[['TAREA','PELIGRO','MEDIDA DE CONTROL'],...filas6],{head:'black'});
-  } else {
-    for (const r of p.rf_tablas){
-      let m = r.medidas.map(t=>bullet(t,{size:10,ind:300})).join('');
-      const bloque = (lbl, arr) => arr.length ? para(lbl,{b:true,u:true,size:10,after:20}) + arr.map(c=>bullet(c.cod+': '+c.nombre,{b:true,size:10,ind:300}) + ((c.erosion||[]).length ? para('Factores de erosión del control:',{u:true,size:9,ind:500,after:10}) + c.erosion.map(e=>bullet(e,{size:9,color:'595959',ind:760})).join('') : '')).join('') : '';
-      m += bloque('Controles Preventivos:', r.preventivos) + bloque('Controles Mitigadores:', r.mitigadores);
-      if (r.sin_catalogo) m += para('[Completar controles críticos y factores de erosión con SIGO-G-012]',{size:10,color:'B42318'});
-      x += para(r.codigo+' '+r.titulo,{size:10,before:120,after:40}) + tbl([2700,7900],[['RIESGO','MEDIDA DE CONTROL'],[{xml:r.riesgos.map((t,i)=>bullet(t,{sym:(i+1)+'.',size:10,ind:300})).join('')||para(''),},{xml:m,top:1}]],{head:'black'});
-    }
+    return tbl([2000,3400,5200],[[col1,'PELIGRO', col1 === 'ACTIVIDAD' ? 'MEDIDAS DE CONTROL' : 'MEDIDA DE CONTROL'],...filas6],{head:'black'});
   }
-  x += H2('6.1 GESTIÓN DE RESIDUOS') + tbl([5300,5300],[['RIESGO','MEDIDA DE CONTROL'],[{xml:B.residuos[0].map((t,i)=>bullet(t,{sym:(i+1)+'.',size:10,ind:300})).join(''),top:1},{xml:B.residuos[1].map((t,i)=>bullet(t,{sym:(i+1)+'.',size:10,ind:300})).join(''),top:1}]],{head:'black'});
+  let x = '';
+  for (const r of p.rf_tablas){
+    let m = r.medidas.map(t=>bullet(t,{size:10,ind:300})).join('');
+    const bloque = (lbl, arr) => arr.length ? para(lbl,{b:true,u:true,size:10,after:20}) + arr.map(c=>bullet(c.cod+': '+c.nombre,{b:true,size:10,ind:300}) + ((c.erosion||[]).length ? para('Factores de erosión del control:',{u:true,size:9,ind:500,after:10}) + c.erosion.map(e=>bullet(e,{size:9,color:'595959',ind:760})).join('') : '')).join('') : '';
+    m += bloque('Controles Preventivos:', r.preventivos) + bloque('Controles Mitigadores:', r.mitigadores);
+    if (r.sin_catalogo) m += para('[Completar controles críticos y factores de erosión con SIGO-G-012]',{size:10,color:'B42318'});
+    x += para(r.codigo+' '+r.titulo,{size:10,before:120,after:40}) + tbl([2700,7900],[['RIESGO','MEDIDA DE CONTROL'],[{xml:r.riesgos.map((t,i)=>bullet(t,{sym:(i+1)+'.',size:10,ind:300})).join('')||para(''),},{xml:m,top:1}]],{head:'black'});
+  }
+  return x;
+  }
   // 7-12
   x += H1('7. DIAGRAMA DE PROCESO') + bullet('N/A');
   x += H1('8. DOCUMENTACIÓN') + H2('8.1 DOCUMENTACIÓN DE REFERENCIA') + B.documentacion.map(t=>bullet(t)).join('');
@@ -2329,7 +2474,15 @@ function bajarProc(){
   x += H2('10.5 PROTECCIÓN AL MEDIOAMBIENTE') + tbl([3500,7100],[['CONTENEDOR','TIPO DE RESIDUO'],...(window.CONTENEDORES||[]).map(([im,txt,items])=>[{xml:`<w:p><w:pPr><w:jc w:val="center"/></w:pPr>${img(im.split('.')[0], 0, 2.4)}</w:p>`},{xml:(txt?para(txt):'')+items.map(t=>bullet(t)).join('')}])],{head:'gray'});
   x += H2('10.6 TELÉFONOS DE EMERGENCIA') + para('Cualquier persona que detecte la emergencia deberá comunicarlo inmediatamente por teléfono a:') + tbl([3600,3600,3400],[['CARGO','NOMBRE','NÚMERO DE CONTACTO'],...contratoBase().telefonos.map(t=>[{t:t[0]||'',b:true},t[1]||'[completar]',t[2]||'[completar]'])],{head:'gray'}) + imgP('tipos_emergencia', 16);
   x += H2('10.7 PROTOCOLOS DE COMUNICACIONES DE EMERGENCIA') + imgP('protocolo_drt', 12) + salto + imgP('protocolo_berliam', 14);
-  if (ELEC) x += para('10.8 FORMATO SODI.',{style:'Heading2',b:true,pb:true,after:80}) + imgP('sodi_1', 15) + imgP('sodi_2', 15) + para('10.9 FORMATO PTEE.',{style:'Heading2',b:true,pb:true,after:80}) + imgP('ptee_1', 13) + imgP('ptee_2', 13);
+  // Anexos según el trabajo: SODI y PTEE en eléctricos (ME); permisos de altura, caliente y espacio confinado (formato MM-0020) cuando el kit tiene esos riesgos.
+  const rfKit = new Set([...((k.listado && k.listado.tareas) || []).flatMap(t => t.rf || []), ...(Array.isArray(k.miper) ? k.miper : []).map(f => (String(f.codigo||'').match(/_R[CF](\d\d)(_|$)/)||[])[1]).filter(Boolean).map(n => 'RF' + n)]);
+  const txtKit = [p.titulo, ...p.pasos.map(s => s.t), ...Object.values(p.recursos || {}).flat()].join(' ');
+  const anexos = [];
+  if (ELEC) anexos.push(['FORMATO SODI.', ['sodi_1', 15], ['sodi_2', 15]], ['FORMATO PTEE.', ['ptee_1', 13], ['ptee_2', 13]]);
+  if (rfKit.has('RF02')) anexos.push(['PERMISO DE TRABAJO EN ALTURA.', ['perm_altura_1', 14]]);
+  if (/soldad|oxicorte|esmeril|corte con (gas|llama|disco)|trabajos? en caliente|calentamiento|galletera/i.test(txtKit)) anexos.push(['PERMISOS DE TRABAJOS EN CALIENTE.', ['perm_caliente_1', 16], ['perm_caliente_2', 16]]);
+  if (rfKit.has('RF11')) anexos.push(['PERMISOS DE TRABAJOS EN ESPACIOS CONFINADOS.', ['perm_confinado_1', 16], ['perm_confinado_2', 16]]);
+  anexos.forEach(([t, ...ims], i) => { x += para('10.' + (8 + i) + ' ' + t,{style:'Heading2',b:true,pb:true,after:80}) + ims.map(([n, w]) => imgP(n, w)).join(''); });
   x += para('11. EVALUACIÓN DE PROCEDIMIENTO',{style:'Heading1',b:true,pb:true,after:80}) + tbl([5300,5300],[[{t:'EVALUACIÓN DE PROCEDIMIENTO DE TRABAJO',span:2,b:true,fill:'D9D9D9'}],[{t:'FECHA DE EVALUACIÓN:',b:true},{t:'NOTA EVALUACIÓN:',b:true}],[{t:'NOMBRE Y FIRMA TRABAJADOR:',b:true},{t:'NOMBRE Y FIRMA SUPERVISOR:',b:true}],...p.evaluacion.map((q,i)=>[{xml:para((i+1)+'.- '+q)+para('')+para(''),span:2}]),[{xml:para('Observaciones:')+para('')+para(''),span:2}]]);
   x += para('12. REGISTRO DE DIFUSIÓN',{style:'Heading1',b:true,pb:true,after:80}) + tbl([600,4200,1800,2200,1800],[['N°','NOMBRE','RUT','FIRMA','FECHA'],...Array.from({length:25},(_,i)=>[String(i+1),'','','',''])],{head:'gray'});
   x += tbl([5300,5300],[[{t:'ASPECTOS RELEVANTES DE LA CAPACITACIÓN',span:2,b:true}],[{xml:para('')+para(''),span:2}],[{t:'NOMBRE DEL RELATOR:',b:true},{t:'FIRMA RELATOR:',b:true}]]);
@@ -2339,13 +2492,14 @@ function bajarProc(){
   const docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W}><w:body>${x}${sect}</w:body></w:document>`;
   const cx = 1650000, cy = Math.round(cx*96/433);
   const logo = `<w:r><w:drawing><wp:inline><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="1" name="logo"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="logo.jpg"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdL"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
-  const hdr = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr ${W}><w:tbl><w:tblPr><w:tblW w:w="10540" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="7540"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p>${logo}</w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="7540" w:type="dxa"/></w:tcPr>${para(p.titulo,{b:true,size:11,jc:'right',after:0})}${para(p.codigo,{b:true,size:11,jc:'right'})}</w:tc></w:tr></w:tbl><w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="18" w:space="1" w:color="808080"/></w:pBdr></w:pPr></w:p></w:hdr>`;
-  const fld = c => `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> ${c} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+  const hdr = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr ${W}><w:tbl><w:tblPr><w:tblW w:w="10540" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="7540"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr><w:p>${logo}</w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="7540" w:type="dxa"/></w:tcPr>${para(String(p.titulo||'').toLocaleUpperCase('es-CL'),{b:true,size:13.5,jc:'right',after:0})}${para(p.codigo,{b:true,size:13.5,jc:'right'})}</w:tc></w:tr></w:tbl><w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="18" w:space="1" w:color="808080"/></w:pBdr></w:pPr></w:p></w:hdr>`;
+  const FR = '<w:rPr><w:b/><w:rFonts w:ascii="Tahoma" w:hAnsi="Tahoma" w:cs="Tahoma"/><w:sz w:val="20"/></w:rPr>';
+  const fld = c => `<w:r>${FR}<w:fldChar w:fldCharType="begin"/></w:r><w:r>${FR}<w:instrText xml:space="preserve"> ${c} </w:instrText></w:r><w:r>${FR}<w:fldChar w:fldCharType="separate"/></w:r><w:r>${FR}<w:t>1</w:t></w:r><w:r>${FR}<w:fldChar w:fldCharType="end"/></w:r>`;
   const mesAnio = (m => m.charAt(0).toUpperCase() + m.slice(1))(new Date().toLocaleDateString('es-CL',{month:'long'})) + '/' + new Date().getFullYear();
   const celda = (w, inner) => `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${inner}</w:tc>`;
   const pp = (runs, jc) => `<w:p><w:pPr><w:spacing w:after="0"/><w:jc w:val="${jc}"/></w:pPr>${runs}</w:p>`;
-  const ftr = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr ${W}><w:p><w:pPr><w:pBdr><w:top w:val="single" w:sz="8" w:space="1" w:color="808080"/></w:pBdr><w:spacing w:after="0"/></w:pPr></w:p><w:tbl><w:tblPr><w:tblW w:w="10540" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="1800"/><w:gridCol w:w="6940"/><w:gridCol w:w="1800"/></w:tblGrid><w:tr>${celda(1800, pp(run('Revisión '+(p.revision||'0'),{size:8}),'left') + pp(run(mesAnio,{size:8}),'left'))}${celda(6940, pp(run('Este documento aplica al Contrato Servicio de Mant. Chancado Primario y Correas N° Contrato 4600031257',{size:8}),'center'))}${celda(1800, pp(run('Página ',{size:8})+fld('PAGE')+run(' de ',{size:8})+fld('NUMPAGES'),'right'))}</w:tr></w:tbl></w:ftr>`;
-  const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Arial"/><w:sz w:val="22"/><w:lang w:val="es-CL"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="60" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/></w:rPr></w:style></w:styles>`;
+  const ftr = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr ${W}><w:p><w:pPr><w:pBdr><w:top w:val="single" w:sz="8" w:space="1" w:color="808080"/></w:pBdr><w:spacing w:after="0"/></w:pPr></w:p><w:tbl><w:tblPr><w:tblW w:w="11400" w:type="dxa"/><w:tblInd w:w="-430" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="1700"/><w:gridCol w:w="8000"/><w:gridCol w:w="1700"/></w:tblGrid><w:tr>${celda(1700, pp(run('Revisión '+(p.revision||'0'),{size:10}),'left') + pp(run(mesAnio,{size:10}),'left'))}${celda(8000, pp(run('Este documento aplica al Contrato CRT Servicio de Mant. Chancado Primario y Correas',{size:9.5}),'center') + pp(run('N° Contrato 4600031257',{size:9.5}),'center'))}${celda(1700, pp(run('Página ',{size:10})+fld('PAGE')+run(' de ',{size:10})+fld('NUMPAGES'),'right'))}</w:tr></w:tbl></w:ftr>`;
+  const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Tahoma" w:hAnsi="Tahoma" w:eastAsia="Tahoma" w:cs="Tahoma"/><w:sz w:val="22"/><w:lang w:val="es-CL"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="60" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/></w:rPr></w:style></w:styles>`;
   const settings = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:updateFields w:val="true"/></w:settings>`;
   const ct = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>`;
   const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`;

@@ -16,7 +16,7 @@ window.leerMiperDoc = async function(buf){
   const dec = new TextDecoder(); const get = n => { const f = files.find(x => x[0] === n); return f ? dec.decode(f[1]) : null; };
   const ss = get('xl/sharedStrings.xml'); const shared = ss ? [...P(ss).getElementsByTagName('si')].map(textoNodo) : [];
   const wbx = P(get('xl/workbook.xml')); const rels = P(get('xl/_rels/workbook.xml.rels'));
-  const hojas = [...wbx.getElementsByTagName('sheet')].filter(s => !s.getAttribute('state') && !OCULTAS.includes(s.getAttribute('name')));
+  const hojas = [...wbx.getElementsByTagName('sheet')].filter(s => (!s.getAttribute('state') || s.getAttribute('state') === 'visible') && !OCULTAS.includes(s.getAttribute('name')));
   if (!hojas.length) throw new Error('No encontré la hoja de la MIPER.');
   let mejor = null;
   for (const s of hojas){
@@ -35,10 +35,19 @@ window.leerMiperDoc = async function(buf){
     val = String(val == null ? '' : val).trim(); if (!val) continue;
     (G[m[2]] = G[m[2]] || {})[m[1]] = val;
   }
-  const g = (r, c) => (G[r] || {})[c] || '';
+  // Hay versiones del SIGO-F-006 con las columnas corridas (la hoja de ejemplo parte en B, la oficial en D).
+  // Se ubica el encabezado "TAREA" y se corre todo según la distancia a la columna F del formato oficial.
+  const nCol = c => [...c].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0);
+  const lCol = n => { let s = ''; while (n > 0){ const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
+  let off = 0, fila0 = 10;
+  for (const r of Object.keys(G).map(Number).filter(r => r <= 20).sort((a, b) => a - b)){
+    const c = Object.keys(G[r]).find(c => /^tarea$/i.test(G[r][c]) && Object.values(G[r]).some(v => /peligro/i.test(v)));
+    if (c){ off = nCol(c) - nCol('F'); fila0 = r + 2; break; }
+  }
+  const g = (r, c) => (G[r] || {})[off ? lCol(nCol(c) + off) : c] || '';
   const filas = []; const trans = []; let tarea = '', cargo = '', dot = '', bloqueTrans = false, n = 0;
   const maxR = Math.max(...Object.keys(G).map(Number));
-  for (let r = 10; r <= maxR; r++){
+  for (let r = fila0; r <= maxR; r++){
     if (/REALIZADO/i.test(g(r,'D'))) break;
     if (/transversal/i.test(g(r,'D')) || /^todas las tareas/i.test(g(r,'F'))) bloqueTrans = true;
     if (g(r,'F') && !/^todas las tareas/i.test(g(r,'F'))){ bloqueTrans = false; tarea = g(r,'F').split('\n')[0].replace(/\s+/g,' ').trim(); cargo = g(r,'G'); dot = g(r,'H'); n++; }
@@ -48,8 +57,8 @@ window.leerMiperDoc = async function(buf){
     if (!g(r,'K')) continue;
     filas.push({ fila: r, tn: String(n), tarea, cargo, dot, peligro: d.I, cat: d.J, cod: d.K, P: d.L, C: d.M, vep: d.N, niv: d.O, med: d.P, jer: d.Q, Pr: d.R, Cr: d.S, vepr: d.T, nivr: d.U, resp: d.V });
   }
-  return { hoja: mejor.nombre, hdr: { F: g(7,'T'), M: g(7,'U'), NB: g(7,'V') }, proceso: g(10,'D') && !/transversal/i.test(g(10,'D')) ? g(10,'D') : (Object.keys(G).map(Number).filter(r => r >= 10).map(r => g(r,'D')).find(x => x && !/transversal/i.test(x)) || ''),
-    actividad: Object.keys(G).map(Number).filter(r => r >= 10).map(r => g(r,'E')).find(x => x && !/^todas/i.test(x)) || '', filas, trans };
+  return { hoja: mejor.nombre, hdr: { F: g(7,'T'), M: g(7,'U'), NB: g(7,'V') }, proceso: g(fila0,'D') && !/transversal/i.test(g(fila0,'D')) ? g(fila0,'D') : (Object.keys(G).map(Number).filter(r => r >= fila0).map(r => g(r,'D')).find(x => x && !/transversal/i.test(x)) || ''),
+    actividad: Object.keys(G).map(Number).filter(r => r >= fila0).map(r => g(r,'E')).find(x => x && !/^todas/i.test(x)) || '', filas, trans };
 };
 
 /* ---------- Procedimiento (.docx o .pdf) ---------- */
@@ -88,6 +97,59 @@ window.leerProcDoc = async function(buf, nombre){
   if (iH >= 0){ const fin = lineas.findIndex((l, i) => i > iH && /tabla de contenido|^1\.?\s*objetivo/i.test(l)); const ns = lineas.slice(iH, fin > 0 ? fin : iH + 80).filter(l => /^\d{1,2}$/.test(l)).map(Number); if (ns.length) rev = Math.max(...ns); }
   const rfs = [...new Set((texto.match(/\bRF\s?-?\s?(\d{2})\b/g) || []).map(s => 'RF' + s.replace(/\D/g,'')))].sort();
   return { texto, lineas, codigo: cod, revision: rev != null ? Number(rev) : null, rfs };
+};
+
+/* Tablas que se copian de un procedimiento existente (Word): puntos de bloqueo y herramientas, materiales y EPP.
+   Devuelve { bloqueo: [{area, filas:[[componente, tag, sala]]}], recursos: {insumos, herramientas, equipos_apoyo, repuestos, epp, epp_especificos} }. */
+window.leerSeccionesProc = async function(buf){
+  const files = await window.leerZip(new Uint8Array(buf));
+  const f = files.find(x => x[0] === 'word/document.xml'); if (!f) return null;
+  const x = P(new TextDecoder().decode(f[1]));
+  const hijos = (n, tag) => [...n.childNodes].filter(c => c.nodeName === tag);
+  const txtP = p => [...p.getElementsByTagName('w:t')].map(t => t.textContent).join('').replace(/\s+/g,' ').trim();
+  const celdas = tr => hijos(tr, 'w:tc').map(tc => [...tc.getElementsByTagName('w:p')].map(txtP).filter(Boolean));  // incluye tablas anidadas (cantidad | ítem)
+  const limpia = t => String(t||'').replace(/^[\s✓✔•\-–·▪●○]+/, '').replace(/\[completar[^\]]*\]/gi, '').trim();
+  // Orden: los específicos antes que los básicos, porque los dos títulos dicen "protección personal".
+  const CAJAS = [[/^insumos/i,'insumos'],[/^herramientas/i,'herramientas'],[/^equipos? de apoyo/i,'equipos_apoyo'],[/^repuestos/i,'repuestos'],
+    [/^(equipos|elementos) (de protecci[oó]n personal espec|espec[ií]ficos de protecci)/i,'epp_especificos'],[/^(elementos|equipos) (b[aá]sicos )?de protecci[oó]n personal/i,'epp']];
+  const out = { bloqueo: [], recursos: {} };
+  for (const tbl of x.getElementsByTagName('w:tbl')){
+    const filas = hijos(tbl, 'w:tr').map(celdas);
+    if (!filas.length) continue;
+    const cab = filas[0].map(c => c.join(' ').toUpperCase());
+    const iTag = cab.findIndex(c => /\bTAG\b/.test(c));
+    if (cab.length >= 3 && iTag >= 0 && cab.some(c => /SALA|BLOQUE|EQUIPO/.test(c)) && !cab.some(c => /PELIGRO|MEDIDA/.test(c))){
+      // Puntos de bloqueo. Formato de la app: EQUIPO | SALA | COMPONENTE | TAG. Otros: AREA | EQUIPOS A BLOQUEAR | TAG | SALA.
+      const iSala = cab.findIndex(c => /SALA/.test(c));
+      const iComp = cab.findIndex((c, i) => i !== iTag && i !== iSala && (/COMPONENTE|A BLOQUEAR/.test(c)));
+      const iArea = cab.findIndex((c, i) => i !== iTag && i !== iSala && i !== iComp);
+      let area = null;
+      for (const r of filas.slice(1)){
+        const v = r.map(c => limpia(c.join(' ')));
+        const val = i => i >= 0 ? (v[i] || '') : '';
+        if (!v.some(Boolean)) continue;
+        if (val(iArea) || !area){ area = { area: val(iArea), filas: [] }; out.bloqueo.push(area); }
+        area.filas.push([val(iComp), val(iTag), val(iSala)]);
+      }
+      continue;
+    }
+    for (const r of filas) for (const c of r){
+      if (!c.length) continue;
+      const lineas = c.join('\n').split(/\n|✓|✔/).map(limpia).filter(Boolean);
+      const caja = lineas.length && CAJAS.find(([re]) => re.test(lineas[0]));
+      if (!caja) continue;
+      // Las cantidades suelen venir en su propio párrafo ("4" y luego "GRILLETE DE 1""): se juntan con el ítem siguiente.
+      const items = []; let cant = '';
+      for (const t of lineas.slice(1)){
+        if (/^completar/i.test(t)) continue;
+        if (/^\d+([.,]\d+)?$/.test(t)){ cant = t; continue; }
+        items.push((cant ? cant + ' ' : '') + t); cant = '';
+      }
+      if (items.length) out.recursos[caja[1]] = [...new Set(items)];
+    }
+  }
+  out.bloqueo = out.bloqueo.filter(b => b.filas.some(f => f[1] || (f[0] && !/^equipo a intervenir$/i.test(f[0]))));
+  return out;
 };
 
 /* ---------- Revisiones automáticas ---------- */

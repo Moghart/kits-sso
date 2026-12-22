@@ -207,7 +207,7 @@ table.t td.c{text-align:center;font-variant-numeric:tabular-nums}
 <script src="miper_oficial.js?v=ae759bb3"></script>
 <script src="mapa.js?v=66bc4c2e"></script>
 <script src="traz.js?v=b4ac1666"></script>
-<script src="revisar.js?v=dbee44f3"></script>
+<script src="revisar.js?v=cc20a565"></script>
 <script src="sugerir.js?v=9fb9a9e4"></script>
 <script src="mapa_oficial.js?v=ac8a6ca9"></script>
 <script src="imagenes_proc.js?v=7358a8f8"></script>
@@ -797,7 +797,8 @@ async function generarProcSinIA(){
   // La biblioteca se carga recién al armar listado o MIPER; un kit creado en "Revisar documentos" llega aquí sin ella.
   if (!(await conBib('Armando el procedimiento'))){ render(); return; }
   const rfs = [...new Set(k.listado.tareas.flatMap(t => t.rf))].sort();
-  k.proc = armarProc(window.kxSinIA.armarProc(k), rfs); k.proc.sinIA = true; S.tab = 'proc';
+  await leerSeccionesExt(k);
+  k.proc = armarProc(window.kxSinIA.armarProc(k), rfs); k.proc.sinIA = true; aplicarSeccionesExt(k); S.tab = 'proc';
   await guardar(); render();
 }
 /* Pedidos a la IA en lote (Batch, mitad de precio): si el servidor lo permite se envían y la respuesta se aplica sola al volver. */
@@ -823,7 +824,7 @@ function vigilarLote(){
     delete S.cur.loteIA;
     if (r.estado !== 'listo'){ S.err = 'La IA no terminó el pedido en lote (' + (r.estado || 'error') + '). No se cambió nada; puedes volver a pedirlo.'; await guardar(); render(); return; }
     if (L.tipo === 'miper'){ const ok = aplicarMiperIA(S.cur, r.r, L.meta.solo); S.aviso = ok.length ? 'La IA mejoró las tareas ' + ok.join(', ') + '. Revísalas en la MIPER.' : 'La IA no devolvió cambios para esas tareas; quedaron como estaban.'; }
-    else if (L.tipo === 'proc'){ const x = r.r[0]; if (x && x.json && String(x.json.objetivo || '').trim()){ S.cur.proc = armarProc(x.json, L.meta.rfs); S.cur.proc.iaCompleto = true; S.aviso = 'La IA mejoró la redacción del procedimiento.'; } else S.err = 'La respuesta de la IA para el procedimiento vino incompleta. Quedó el procedimiento anterior.'; }
+    else if (L.tipo === 'proc'){ const x = r.r[0]; if (x && x.json && String(x.json.objetivo || '').trim()){ S.cur.proc = armarProc(x.json, L.meta.rfs); S.cur.proc.iaCompleto = true; aplicarSeccionesExt(S.cur); S.aviso = 'La IA mejoró la redacción del procedimiento.'; } else S.err = 'La respuesta de la IA para el procedimiento vino incompleta. Quedó el procedimiento anterior.'; }
     await guardar(); render();
   };
   LOTE_T = setTimeout(revisar, 2000);
@@ -1119,10 +1120,27 @@ Responde SOLO con JSON:
     const faltaRF = rfs.filter(c => !((r && r.rf) || {})[c]);
     if (!r || !String(r.objetivo||'').trim()) throw { code: 'proc_incompleto', falta: 'sin objetivo' };
     if (faltaRF.length) throw { code: 'proc_incompleto', falta: 'sin medidas para ' + faltaRF.join(', ') };
-    k.proc = armarProc(r, rfs); k.proc.iaCompleto = true; S.tab = 'proc';
+    k.proc = armarProc(r, rfs); k.proc.iaCompleto = true; aplicarSeccionesExt(k); S.tab = 'proc';
     await guardar();
   } catch (e) { S.err = errTexto(e); }
   render();
+}
+/* Puntos de bloqueo y herramientas, materiales y EPP copiados del procedimiento existente que se cargó (Word).
+   Mandan sobre lo que arma la app, porque vienen del documento ya revisado en terreno. */
+async function leerSeccionesExt(k){
+  const e = k && k.procExt;
+  if (!e || e.secciones || !e.b64 || !/\.docx$/i.test(e.nombre || '')) return;
+  try { const u = deB64Seguro(e.b64); if (u) e.secciones = await window.leerSeccionesProc(u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength)) || { bloqueo: [], recursos: {} }; } catch (_) {}
+}
+const NOM_RECURSO = { insumos: 'insumos', herramientas: 'herramientas', equipos_apoyo: 'equipos de apoyo', repuestos: 'repuestos', epp: 'EPP', epp_especificos: 'EPP específicos' };
+function aplicarSeccionesExt(k){
+  const sx = k && k.procExt && k.procExt.secciones, p = k && k.proc; if (!sx || !p) return [];
+  const hecho = [];
+  if ((sx.bloqueo || []).length){ p.bloqueo = JSON.parse(JSON.stringify(sx.bloqueo)); hecho.push('puntos de bloqueo'); }
+  p.recursos = p.recursos || {};
+  for (const [c, l] of Object.entries(sx.recursos || {})) if (l && l.length){ p.recursos[c] = l.slice(); hecho.push(NOM_RECURSO[c] || c); }
+  if (hecho.length) p.desdeProcExt = hecho;
+  return hecho;
 }
 function armarProc(r, rfs){
   const k = S.cur;
@@ -1540,6 +1558,8 @@ function cajaProcExt(){
       h('div',{class:'sub',text:[e.codigo, e.revision != null ? 'Revisión ' + e.revision : '', (e.quien ? 'subido por ' + e.quien : 'subido') + ' el ' + new Date(e.fecha || Date.now()).toLocaleDateString('es-CL')].filter(Boolean).join(' · ')})),
       h('span',{class:'chip g',text:'Procedimiento cargado'})),
     e.aviso ? h('p',{class:'note w',text:e.aviso}) : null,
+    (() => { const sx = e.secciones; if (!sx) return null; const l = [...((sx.bloqueo||[]).length ? ['puntos de bloqueo'] : []), ...Object.entries(sx.recursos||{}).filter(([,v]) => v && v.length).map(([c]) => NOM_RECURSO[c] || c)];
+      return h('p',{class:'sub',text: l.length ? 'Al armar el procedimiento se copian tal cual de este archivo: ' + l.join(', ') + '.' : 'Este archivo no trae tablas de bloqueo ni de herramientas que se puedan copiar.'}); })(),
     reglas.length ? h('div',{}, h('p',{class:'sub',style:'margin:0 0 4px',text:'Lo que la app aprendió de este procedimiento (queda en prueba en Aprendizaje y ya se usa al redactar los próximos):'}), h('ul',{style:'margin:0'}, ...reglas.map(r => h('li',{text:r}))))
       : h('p',{class:'sub',text:e.aprendio ? 'Este procedimiento no dejó reglas nuevas: ya calza con lo que la app sabe.' : 'La app todavía no aprende de este procedimiento' + (iaOk() ? '. Pulsa "Aprender de este procedimiento".' : ' porque el asistente de IA no está disponible.')}),
     h('div',{class:'row'},
@@ -1556,12 +1576,13 @@ async function cargarProcExt(f){
   if (f.size > PROC_EXT_MAX){ S.err = 'El archivo pesa ' + (f.size / 1048576).toFixed(1) + ' MB y el máximo es 5 MB. Guárdalo con las imágenes comprimidas o como PDF y vuelve a subirlo.'; render(); return; }
   S.busy = { t: 'Leyendo el procedimiento' }; render();
   let PR;
-  try { const buf = await f.arrayBuffer(); PR = await window.leerProcDoc(buf, f.name); PR.b64 = aB64(new Uint8Array(buf)); }
+  try { const buf = await f.arrayBuffer(); PR = await window.leerProcDoc(buf, f.name); PR.b64 = aB64(new Uint8Array(buf)); if (/\.docx$/i.test(f.name)) PR.secciones = await window.leerSeccionesProc(buf).catch(() => null); }
   catch (e){ S.busy = null; S.err = 'No pude leer el archivo (' + (e.message || 'error') + '). Revisa que se abra bien en Word o en un lector de PDF.'; render(); return; }
   S.busy = null;
   const aviso = PR.codigo && k.codigo && PR.codigo !== String(k.codigo).trim() ? 'El archivo dice ' + PR.codigo + ' y el kit es ' + k.codigo + '. Revisa que sea el procedimiento correcto.' : (PR.lineas.length < 15 ? 'Se leyó muy poco texto del archivo (¿es un PDF escaneado?). Queda guardado, pero la app aprende poco de él.' : '');
-  k.procExt = { nombre: f.name, b64: PR.b64, texto: PR.texto.slice(0, 120000), codigo: PR.codigo || '', revision: PR.revision, rfs: PR.rfs, fecha: new Date().toISOString(), quien: quienSoy(), aviso, reglas: [], aprendio: false };
-  S.quitarProcExt = null; await guardar(); S.aviso = 'Procedimiento cargado y guardado con el kit.'; render();
+  k.procExt = { nombre: f.name, b64: PR.b64, texto: PR.texto.slice(0, 120000), codigo: PR.codigo || '', revision: PR.revision, rfs: PR.rfs, fecha: new Date().toISOString(), quien: quienSoy(), aviso, reglas: [], aprendio: false, secciones: PR.secciones || null };
+  const copiado = aplicarSeccionesExt(k);
+  S.quitarProcExt = null; await guardar(); S.aviso = 'Procedimiento cargado y guardado con el kit.' + (copiado.length ? ' Se copiaron al procedimiento de la app: ' + copiado.join(', ') + '.' : (PR.secciones ? ' No encontré tablas de bloqueo ni de herramientas para copiar.' : '')); render();
   if (!AHORRO_IA) aprenderDeProcExt(false);
 }
 async function aprenderDeProcExt(repetir){
@@ -2362,7 +2383,7 @@ function bajarProc(){
   const tablaBloqueo = () => p.bloqueo.map(b => tbl([2400,2200,3400,2600],[['EQUIPO','SALA','COMPONENTE','TAG'],...b.filas.map((f,i)=>[{t:i?'':b.area,b:!i},i?'':(f[2]||''),f[0],f[1]||'[completar TAG]'])],{head:'black'})).join('');
   const notaBloqueo = () => para(B.bloqueo_nota,{jc:'both'}) + para('NOTA: En Base a:',{b:true}) + B.bloqueo_base.map(t=>bullet(t)).join('');
   const recursos = () => { const R = p.recursos, caja = (t,l)=>({top:1, xml: para(t,{b:true,after:40}) + (l.length?l:['[completar]']).map(i=>bullet(i,{sym:'✓',size:10,ind:300})).join('')});
-    return tbl([5300,5300],[[caja('INSUMOS',R.insumos),caja('HERRAMIENTAS',R.herramientas)],[caja('EQUIPOS DE APOYO',R.equipos_apoyo),caja('REPUESTOS',R.repuestos)],[caja('ELEMENTOS DE PROTECCIÓN PERSONAL',[...new Set([...B.epp_base,...R.epp])]),caja('EQUIPOS DE PROTECCIÓN PERSONAL ESPECÍFICOS',R.epp_especificos)]]); };
+    return tbl([5300,5300],[[caja('INSUMOS',R.insumos),caja('HERRAMIENTAS',R.herramientas)],[caja('EQUIPOS DE APOYO',R.equipos_apoyo),caja('REPUESTOS',R.repuestos)],[caja('ELEMENTOS DE PROTECCIÓN PERSONAL',(p.desdeProcExt||[]).includes('EPP') ? R.epp : [...new Set([...B.epp_base,...R.epp])]),caja('EQUIPOS DE PROTECCIÓN PERSONAL ESPECÍFICOS',R.epp_especificos)]]); };
   const previas = () => para('Antes de ejecutar el trabajo se deben realizar las siguientes tareas:') + B.previas.map(([t,d])=>para(t,{b:true,before:60,after:20})+para(d,{jc:'both'})).join('');
   const pasosCroquis = () => croquis(p.pasos.map(s=>[para(s.n+'  '+sinNum(s.t),{size:10,ind:500,hang:500,after:20}),'paso:'+s.n]));
   // MM-0020: paso a paso en una sola columna, salvo que el kit tenga fotos o croquis de los pasos.
